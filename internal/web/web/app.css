@@ -66,11 +66,8 @@ button { cursor: pointer; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
 .brand:hover { color: var(--ink); }
 .brand-mark {
-  width: 32px; height: 32px; flex: none;
-  display: grid; place-items: center;
-  border: 1px solid var(--stamp); border-radius: 50%;
-  color: var(--stamp); font: 500 17px/1 var(--serif);
-  transform: rotate(-6deg);
+  width: 52px; height: auto; flex: none;
+  display: block;
 }
 .brand-text { display: grid; gap: 1px; line-height: 1.05; }
 .brand-text strong { font: 500 18px/1.1 var(--serif); letter-spacing: -.01em; }
@@ -377,6 +374,7 @@ dialog[open] { animation: rise .18s var(--ease); }
 .login-card .btn { margin-top: 16px; }
 .login-foot { margin: 24px 0 0; font: 11px/1.2 var(--mono); color: var(--muted); }
 .brand-login { margin-bottom: 4px; }
+.brand-login .brand-mark { width: 68px; }
 
 /* Loading */
 .skeleton { height: 12px; border-radius: 4px; background: var(--raise); }

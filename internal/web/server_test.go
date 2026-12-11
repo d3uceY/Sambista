@@ -145,6 +145,17 @@ func TestStaticAndHealth(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "Sambista") {
 		t.Fatalf("index status %d", resp.StatusCode)
 	}
+	if !strings.Contains(string(body), "logo.png") {
+		t.Fatal("index does not reference the logo")
+	}
+	resp, err = http.Get(srv.URL + "/logo.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("logo status %d, content type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
 	resp, err = http.Get(srv.URL + "/api/health")
 	if err != nil {
 		t.Fatal(err)

@@ -337,6 +337,8 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name, cache s
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	case strings.HasSuffix(name, ".js"):
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	case strings.HasSuffix(name, ".png"):
+		w.Header().Set("Content-Type", "image/png")
 	default:
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	}
