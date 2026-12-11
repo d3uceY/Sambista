@@ -1,0 +1,9 @@
+references/
+dist/
+node_modules/
+.tools/
+*.exe
+*.test
+/sambista
+.DS_Store
+.dsh/skills
