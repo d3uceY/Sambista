@@ -1,10 +1,10 @@
+<p align="left">
+  <img src="assets/sambista.png" alt="Sambista" width="300">
+</p>
+
 # Sambista
 
 Samba control for one Linux file server, from its terminal or any browser on the LAN.
-
-![Overview](dev-docs/screenshots/overview.png)
-
-Screenshots use demo data.
 
 ## What it does
 
@@ -69,21 +69,13 @@ Commands that touch Samba accept `--config PATH` and `--state-dir DIR`. Password
 2. Open the printed LAN URL from any machine on the same network.
 3. Sign in with the admin password.
 
-The page is one HTML file, one CSS file and one JS file, embedded in the binary. No CDN, no build step, no external requests. About 65KB uncompressed.
+The page is one HTML file, one CSS file and one JS file, plus a small logo, embedded in the binary. No CDN, no build step, no external requests. About 85KB uncompressed.
 
-| Overview | Shares |
-|---|---|
-| ![Overview](dev-docs/screenshots/overview.png) | ![Shares](dev-docs/screenshots/shares.png) |
+![Sambista overview](dev-docs/screenshots/overview.png)
 
-| Users | Settings |
-|---|---|
-| ![Users](dev-docs/screenshots/users.png) | ![Settings](dev-docs/screenshots/settings.png) |
-
-![Mobile overview](dev-docs/screenshots/overview-mobile.png)
+Screenshot uses demo data.
 
 The share form edits the managed keys and leaves the rest of smb.conf alone.
-
-![Share form](dev-docs/screenshots/share-form.png)
 
 ## Demo
 
@@ -113,7 +105,7 @@ go test ./...
 go vet ./...
 ```
 
-`scripts/shoot.cjs` captures the screenshots and `scripts/smoke.cjs` exercises the UI. Both need Playwright and a running demo server on port 8099. They are development tools, not app dependencies.
+`scripts/shoot.cjs` captures the screenshot and `scripts/smoke.cjs` exercises the UI. Both need Playwright and a running demo server on port 8099. They are development tools, not app dependencies.
 
 See [DEV.md](dev-docs/DEV.md) for the implementation, API, Samba commands and test notes.
 
@@ -123,4 +115,4 @@ See [DEV.md](dev-docs/DEV.md) for the implementation, API, Samba commands and te
 
 ## Design
 
-Paper, ink and one stamp. Overview leads with a service seal; the rest stays quiet. The direction is written in [DESIGN.md](dev-docs/DESIGN.md); product truth is in [PRODUCT.md](dev-docs/PRODUCT.md).
+Paper, ink, one hat and one stamp. Overview leads with a service seal; the rest stays quiet. The direction is written in [DESIGN.md](dev-docs/DESIGN.md); product truth is in [PRODUCT.md](dev-docs/PRODUCT.md).
