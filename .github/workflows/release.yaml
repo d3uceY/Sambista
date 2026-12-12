@@ -1,0 +1,36 @@
+# .github/workflows/release.yaml
+name: goreleaser
+
+on:
+  push:
+    tags:
+      - "*"
+
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # GoReleaser builds the changelog from the full tag history.
+          fetch-depth: 0
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          check-latest: true
+          cache: true
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          # Also the token that pushes the cask to the tap repo, so it needs
+          # write access to d3uceY/sambista-cask as well.
+          GITHUB_TOKEN: ${{ secrets.PUBLISHER_TOKEN }}

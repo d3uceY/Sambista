@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# vim: set ts=2 sw=2 tw=0 fo=cnqoj
+
+project_name: sambista
+version: 2
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  # Sambista drives Samba on one Linux box, and the web assets are embedded in
+  # the binary, so every target is a static, portable Linux build.
+  - id: sambista
+    main: ./cmd/sambista
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X sambista/internal/version.Version={{ .Version }}
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    # this name template makes the OS and Arch compatible with the results of `uname`.
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else }}{{ .Arch }}{{ end }}
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+homebrew_casks:
+  - name: sambista-cask
+    # The cask name is sambista-cask, but the archive ships a binary called
+    # sambista, so the cask must install that file, not one named after itself.
+    binaries:
+      - sambista
+
+    homepage: "https://github.com/d3uceY/Sambista"
+
+    description: "Samba control for one Linux file server, from the terminal or a browser."
+
+    commit_author:
+      name: d3uceY
+      email: onyekwelujesse1234@gmail.com
+    repository:
+      owner: d3uceY
+      name: sambista-cask
+      branch: main
+
+release:
+  footer: >-
+
+    ---
+    Released by [d3uceY](https://github.com/d3uceY).

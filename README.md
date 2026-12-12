@@ -17,7 +17,16 @@ Samba control for one Linux file server, from its terminal or any browser on the
 
 ## Install
 
-Requires Linux, Samba 4.x, systemd and Go 1.24 or newer.
+Requires Linux, Samba 4.x and systemd.
+
+With Homebrew:
+
+```bash
+brew install --cask d3uceY/sambista-cask/sambista-cask
+sudo sambista
+```
+
+From source, with Go 1.27 or newer:
 
 ```bash
 go build -o sambista ./cmd/sambista
@@ -25,7 +34,7 @@ sudo install -m 0755 sambista /usr/local/bin/sambista
 sudo sambista
 ```
 
-The first run prints an admin password and the local and LAN URLs. Save the password.
+The first run prints an admin password and the local and LAN URLs.
 
 Default listen: `0.0.0.0:8080`. Default config: `/etc/samba/smb.conf`. State: `/var/lib/sambista` as root, `~/.config/sambista` otherwise.
 
