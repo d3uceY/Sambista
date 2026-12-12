@@ -232,47 +232,79 @@ func (s *System) backupDir() string {
 func (s *System) Users(context.Context) (UsersView, error) {
 	out, err := exec.Command("pdbedit", "-L", "-v").CombinedOutput()
 	if err != nil {
-		return UsersView{Notice: "Samba users need root. Start sambista as root."}, nil
+		return UsersView{Users: []User{}, Notice: "Samba users need root. Start sambista as root."}, nil
 	}
 	return UsersView{Users: parsePdbedit(string(out))}, nil
 }
 
 func parsePdbedit(out string) []User {
-	var users []User
+	users := []User{}
 	var cur *User
+	verbose := false
 	for _, line := range strings.Split(out, "\n") {
-		if line == "" {
+		t := strings.TrimSpace(line)
+		if t == "" {
 			continue
 		}
-		if line[0] != ' ' && line[0] != '\t' {
-			parts := strings.SplitN(line, ":", 3)
-			if len(parts) < 2 || parts[0] == "" {
-				continue
-			}
-			if strings.HasSuffix(parts[0], "$") {
+		if strings.HasPrefix(t, "Unix username:") {
+			verbose = true
+			name := strings.TrimSpace(strings.TrimPrefix(t, "Unix username:"))
+			if name == "" || strings.HasSuffix(name, "$") {
 				cur = nil
 				continue
 			}
-			users = append(users, User{Name: parts[0], Status: "Active"})
+			users = append(users, User{Name: name, Status: "Active"})
 			cur = &users[len(users)-1]
-			if len(parts) == 3 {
-				cur.FullName = strings.TrimSpace(parts[2])
+			continue
+		}
+		if verbose {
+			if cur == nil {
+				continue
+			}
+			switch {
+			case strings.HasPrefix(t, "Full Name:"):
+				cur.FullName = strings.TrimSpace(strings.TrimPrefix(t, "Full Name:"))
+			case strings.HasPrefix(t, "Account Flags:"):
+				flags := t[strings.Index(t, "[")+1:]
+				if i := strings.Index(flags, "]"); i >= 0 {
+					flags = flags[:i]
+				}
+				if strings.Contains(flags, "D") {
+					cur.Disabled = true
+					cur.Status = "Disabled"
+				}
 			}
 			continue
 		}
-		if cur == nil {
+		// Old pdbedit -L output: name:uid:full name.
+		if line[0] == ' ' || line[0] == '\t' {
+			if cur != nil && strings.HasPrefix(t, "Account Flags:") {
+				flags := t[strings.Index(t, "[")+1:]
+				if i := strings.Index(flags, "]"); i >= 0 {
+					flags = flags[:i]
+				}
+				if strings.Contains(flags, "D") {
+					cur.Disabled = true
+					cur.Status = "Disabled"
+				}
+			}
 			continue
 		}
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "Account Flags:") {
-			flags := t[strings.Index(t, "[")+1:]
-			if i := strings.Index(flags, "]"); i >= 0 {
-				flags = flags[:i]
-			}
-			if strings.Contains(flags, "D") {
-				cur.Disabled = true
-				cur.Status = "Disabled"
-			}
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) < 2 || parts[0] == "" {
+			continue
+		}
+		uid := strings.TrimSpace(parts[1])
+		if uid == "" || strings.Trim(uid, "0123456789") != "" {
+			continue
+		}
+		if strings.HasSuffix(parts[0], "$") {
+			continue
+		}
+		users = append(users, User{Name: parts[0], Status: "Active"})
+		cur = &users[len(users)-1]
+		if len(parts) == 3 {
+			cur.FullName = strings.TrimSpace(parts[2])
 		}
 	}
 	sort.Slice(users, func(i, j int) bool { return users[i].Name < users[j].Name })
@@ -307,12 +339,12 @@ func (s *System) CreateUser(_ context.Context, name, password string, createUnix
 		}
 		args = append(args, name)
 		if out, err := exec.Command("useradd", args...).CombinedOutput(); err != nil {
-			return fmt.Errorf("useradd: %s", strings.TrimSpace(string(out)))
+			return commandError("useradd", out, err)
 		}
 		cmd := exec.Command("chpasswd")
 		cmd.Stdin = strings.NewReader(name + ":" + password + "\n")
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("chpasswd: %s", strings.TrimSpace(string(out)))
+			return commandError("chpasswd", out, err)
 		}
 	}
 	return s.setSambaPassword(name, password, true)
@@ -334,7 +366,7 @@ func (s *System) setSambaPassword(name, password string, add bool) error {
 	cmd := exec.Command("smbpasswd", args...)
 	cmd.Stdin = strings.NewReader(password + "\n" + password + "\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("smbpasswd: %s", strings.TrimSpace(string(out)))
+		return commandError("smbpasswd", out, err)
 	}
 	return nil
 }
@@ -348,7 +380,7 @@ func (s *System) SetUserEnabled(_ context.Context, name string, enabled bool) er
 		flag = "-e"
 	}
 	if out, err := exec.Command("smbpasswd", flag, name).CombinedOutput(); err != nil {
-		return fmt.Errorf("smbpasswd: %s", strings.TrimSpace(string(out)))
+		return commandError("smbpasswd", out, err)
 	}
 	return nil
 }
@@ -358,7 +390,7 @@ func (s *System) DeleteUser(_ context.Context, name string) error {
 		return errors.New("invalid username")
 	}
 	if out, err := exec.Command("smbpasswd", "-x", name).CombinedOutput(); err != nil {
-		return fmt.Errorf("smbpasswd: %s", strings.TrimSpace(string(out)))
+		return commandError("smbpasswd", out, err)
 	}
 	return nil
 }
@@ -366,7 +398,7 @@ func (s *System) DeleteUser(_ context.Context, name string) error {
 func (s *System) Activity(context.Context) (ActivityView, error) {
 	out, err := exec.Command("smbstatus", "-j").Output()
 	if err != nil {
-		return ActivityView{Notice: "Connection details need root. Start sambista as root."}, nil
+		return ActivityView{Sessions: []Session{}, Notice: "Connection details need root. Start sambista as root."}, nil
 	}
 	return parseActivity(out), nil
 }
@@ -388,8 +420,11 @@ func parseActivity(out []byte) ActivityView {
 			Service   string "json:\"service\""
 			SessionID string "json:\"session_id\""
 		} "json:\"tcons\""
-		OpenFiles map[string]json.RawMessage "json:\"open_files\""
-		Locks     []json.RawMessage          "json:\"locks\""
+		OpenFiles      map[string]json.RawMessage "json:\"open_files\""
+		Locks          []json.RawMessage          "json:\"locks\""
+		ByteRangeLocks map[string]struct {
+			Locks []json.RawMessage "json:\"locks\""
+		} "json:\"byte_range_locks\""
 	}
 	_ = json.Unmarshal(out, &raw)
 
@@ -397,12 +432,11 @@ func parseActivity(out []byte) ActivityView {
 	for _, t := range raw.Tcons {
 		shares[t.SessionID] = append(shares[t.SessionID], t.Service)
 	}
-	var sessions []Session
+	for id := range shares {
+		sort.Strings(shares[id])
+	}
+	sessions := []Session{}
 	for id, v := range raw.Sessions {
-		connected := v.AuthTime
-		if connected == "" {
-			connected = v.SessionID
-		}
 		sessions = append(sessions, Session{
 			User:       v.Username,
 			Group:      v.GroupName,
@@ -411,7 +445,7 @@ func parseActivity(out []byte) ActivityView {
 			Protocol:   v.Dialect,
 			Encryption: cryptoLabel(v.Encryption),
 			Signing:    cryptoLabel(v.Signing),
-			Connected:  connected,
+			Connected:  v.AuthTime,
 			Shares:     shares[id],
 		})
 	}
@@ -421,18 +455,19 @@ func parseActivity(out []byte) ActivityView {
 		}
 		return sessions[i].User < sessions[j].User
 	})
-	return ActivityView{Sessions: sessions, OpenFiles: len(raw.OpenFiles), Locks: len(raw.Locks)}
+	locks := len(raw.Locks)
+	for _, file := range raw.ByteRangeLocks {
+		locks += len(file.Locks)
+	}
+	return ActivityView{Sessions: sessions, OpenFiles: len(raw.OpenFiles), Locks: locks}
 }
 
 func cryptoLabel(raw json.RawMessage) string {
 	if len(raw) == 0 || string(raw) == "null" {
-		return "-"
+		return ""
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		if s == "" {
-			return "-"
-		}
 		return s
 	}
 	var o struct {
@@ -445,7 +480,7 @@ func cryptoLabel(raw json.RawMessage) string {
 		}
 		return o.Cipher
 	}
-	return "-"
+	return ""
 }
 
 func (s *System) Overview(ctx context.Context) (Overview, error) {
@@ -460,7 +495,7 @@ func (s *System) Overview(ctx context.Context) (Overview, error) {
 		notices = append(notices, "Config: "+oneLine(shareErr))
 	}
 	if !s.Root {
-		notices = append(notices, "Not running as root. Saves, users, and connections need root.")
+		notices = append(notices, "Not running as root. Saves, users, connections, and service actions need root.")
 	} else {
 		if users.Notice != "" {
 			notices = append(notices, users.Notice)
@@ -506,7 +541,7 @@ func sambaVersion() string {
 }
 
 func (s *System) configInfo() ConfigInfo {
-	info := ConfigInfo{Path: s.ConfigPath}
+	info := ConfigInfo{Path: s.ConfigPath, Includes: []string{}}
 	if st, err := os.Stat(s.ConfigPath); err == nil {
 		info.Modified = st.ModTime()
 	}
@@ -538,13 +573,31 @@ func (s *System) TestConfig(context.Context) (ConfigCheck, error) {
 	return ConfigCheck{Valid: err == nil, Warnings: warnings}, nil
 }
 
-func (s *System) Reload(context.Context) error { return reloadSamba() }
+func (s *System) serviceRoot() error {
+	if !s.Root {
+		return errors.New("service control needs root; run sambista as root")
+	}
+	return nil
+}
+
+func (s *System) Reload(context.Context) error {
+	if err := s.serviceRoot(); err != nil {
+		return err
+	}
+	return reloadSamba()
+}
 
 func (s *System) Restart(context.Context) error {
+	if err := s.serviceRoot(); err != nil {
+		return err
+	}
 	return runUnits("restart")
 }
 
 func (s *System) SetBoot(_ context.Context, enabled bool) error {
+	if err := s.serviceRoot(); err != nil {
+		return err
+	}
 	action := "disable"
 	if enabled {
 		action = "enable"
@@ -560,9 +613,29 @@ func (s *System) ServiceStatus(context.Context) Service {
 	}
 }
 
+const serviceTimeout = 20 * time.Second
+
+func runOutput(timeout time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+func commandError(name string, out []byte, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s timed out", name)
+	}
+	msg := strings.TrimSpace(string(out))
+	msg = strings.ReplaceAll(msg, name+": ", "")
+	if msg == "" {
+		return fmt.Errorf("%s: %v", name, err)
+	}
+	return fmt.Errorf("%s: %s", name, msg)
+}
+
 func daemon(name string) Daemon {
-	active, _ := exec.Command("systemctl", "is-active", name).CombinedOutput()
-	enabled, _ := exec.Command("systemctl", "is-enabled", name).CombinedOutput()
+	active, _ := runOutput(5*time.Second, "systemctl", "is-active", name)
+	enabled, _ := runOutput(5*time.Second, "systemctl", "is-enabled", name)
 	state := strings.TrimSpace(string(active))
 	if state == "" {
 		state = "unknown"
@@ -574,7 +647,7 @@ func daemon(name string) Daemon {
 func runUnits(action string) error {
 	var units []string
 	for _, name := range []string{"smbd", "nmbd"} {
-		if exec.Command("systemctl", "cat", name).Run() == nil {
+		if _, err := runOutput(5*time.Second, "systemctl", "cat", name); err == nil {
 			units = append(units, name)
 		}
 	}
@@ -582,24 +655,34 @@ func runUnits(action string) error {
 		return errors.New("smbd and nmbd are not installed")
 	}
 	args := append([]string{action}, units...)
-	if out, err := exec.Command("systemctl", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("systemctl %s: %s", action, strings.TrimSpace(string(out)))
+	out, err := runOutput(serviceTimeout, "systemctl", args...)
+	if err != nil {
+		return commandError("systemctl", out, err)
 	}
 	return nil
 }
 
 func reloadSamba() error {
+	if os.Geteuid() != 0 {
+		return errors.New("service control needs root; run sambista as root")
+	}
+	var first error
 	if bin, err := exec.LookPath("smbcontrol"); err == nil {
-		if out, err := exec.Command(bin, "all", "reload-config").CombinedOutput(); err == nil {
+		out, err := runOutput(serviceTimeout, bin, "all", "reload-config")
+		if err == nil {
 			return nil
-		} else {
-			return fmt.Errorf("smbcontrol: %s", strings.TrimSpace(string(out)))
 		}
+		first = commandError("smbcontrol", out, err)
 	}
-	if out, err := exec.Command("systemctl", "reload", "smbd").CombinedOutput(); err != nil {
-		return fmt.Errorf("reload smbd: %s", strings.TrimSpace(string(out)))
+	out, err := runOutput(serviceTimeout, "systemctl", "reload", "smbd")
+	if err == nil {
+		return nil
 	}
-	return nil
+	second := commandError("systemctl", out, err)
+	if first != nil {
+		return fmt.Errorf("%v; %v", first, second)
+	}
+	return second
 }
 
 func LANAddresses() []string {

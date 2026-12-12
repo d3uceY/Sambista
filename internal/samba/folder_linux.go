@@ -28,18 +28,6 @@ func folderInfo(path string) FolderInfo {
 }
 
 func applyFolder(path, owner, group, mode string) error {
-	if mode != "" {
-		perm, err := strconv.ParseUint(mode, 8, 32)
-		if err != nil {
-			return fmt.Errorf("folder mode: %w", err)
-		}
-		if err := os.Chmod(path, os.FileMode(perm)); err != nil {
-			return fmt.Errorf("chmod: %w", err)
-		}
-	}
-	if owner == "" && group == "" {
-		return nil
-	}
 	uid, gid := -1, -1
 	if owner != "" {
 		u, err := user.Lookup(owner)
@@ -57,6 +45,18 @@ func applyFolder(path, owner, group, mode string) error {
 			return fmt.Errorf("group %q: %w", group, err)
 		}
 		gid, _ = strconv.Atoi(g.Gid)
+	}
+	if mode != "" {
+		perm, err := strconv.ParseUint(mode, 8, 32)
+		if err != nil {
+			return fmt.Errorf("folder mode: %w", err)
+		}
+		if err := os.Chmod(path, os.FileMode(perm)); err != nil {
+			return fmt.Errorf("chmod: %w", err)
+		}
+	}
+	if owner == "" && group == "" {
+		return nil
 	}
 	if err := os.Chown(path, uid, gid); err != nil {
 		return fmt.Errorf("chown: %w", err)

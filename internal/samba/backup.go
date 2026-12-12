@@ -14,11 +14,11 @@ func listBackups(dir, prefix string) ([]Backup, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return []Backup{}, nil
 		}
 		return nil, err
 	}
-	var out []Backup
+	out := []Backup{}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasPrefix(e.Name(), prefix+".") {
 			continue

@@ -135,7 +135,7 @@ func (c *configFile) find(name string) *section {
 }
 
 func (c *configFile) shares() []Share {
-	var out []Share
+	out := []Share{}
 	for _, s := range c.Sections {
 		if systemShares[strings.ToLower(s.Name)] {
 			continue

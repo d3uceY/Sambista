@@ -107,16 +107,74 @@ func TestShareValidation(t *testing.T) {
 }
 
 func TestParsePdbedit(t *testing.T) {
-	out := "deuce:1000:Deuce Alvarez\n\tAccount Flags: [U          ]\nmira:1001:\n\tAccount Flags: [DU         ]\n"
-	users := parsePdbedit(out)
-	if len(users) != 2 {
-		t.Fatalf("got %d users", len(users))
+	verbose := "Unix username:        deuce\n" +
+		"NT username:\n" +
+		"Account Flags:        [U          ]\n" +
+		"Full Name:            Deuce Alvarez\n" +
+		"\n" +
+		"Unix username:        mira\n" +
+		"Account Flags:        [DU         ]\n" +
+		"Full Name:\n" +
+		"\n" +
+		"Unix username:        PC$\n" +
+		"Account Flags:        [U          ]\n"
+	legacy := "deuce:1000:Deuce Alvarez\n\tAccount Flags: [U          ]\nmira:1001:\n\tAccount Flags: [DU         ]\n"
+	for name, out := range map[string]string{"verbose": verbose, "legacy": legacy} {
+		users := parsePdbedit(out)
+		if len(users) != 2 {
+			t.Fatalf("%s: got %d users", name, len(users))
+		}
+		if users[0].Name != "deuce" || users[0].FullName != "Deuce Alvarez" || users[0].Disabled {
+			t.Fatalf("%s: bad deuce: %#v", name, users[0])
+		}
+		if !users[1].Disabled || users[1].Status != "Disabled" {
+			t.Fatalf("%s: bad mira: %#v", name, users[1])
+		}
 	}
-	if users[0].Name != "deuce" || users[0].FullName != "Deuce Alvarez" || users[0].Disabled {
-		t.Fatalf("bad deuce: %#v", users[0])
+}
+
+func TestParseActivityByteRangeLocks(t *testing.T) {
+	out := []byte("{\"sessions\":{\"1\":{\"username\":\"deuce\",\"remote_machine\":\"LAPTOP\",\"auth_time\":\"2026-12-11T22:00:00Z\"}},\"tcons\":{\"1\":{\"service\":\"Media\",\"session_id\":\"1\"},\"2\":{\"service\":\"NAS\",\"session_id\":\"1\"}},\"open_files\":{\"a\":{}},\"byte_range_locks\":{\"/srv/a.txt\":{\"locks\":[{},{}]},\"/srv/b.txt\":{\"locks\":[{}]}}}")
+	act := parseActivity(out)
+	if len(act.Sessions) != 1 || act.OpenFiles != 1 || act.Locks != 3 {
+		t.Fatalf("bad activity: %#v", act)
 	}
-	if !users[1].Disabled || users[1].Status != "Disabled" {
-		t.Fatalf("bad mira: %#v", users[1])
+	got := strings.Join(act.Sessions[0].Shares, ",")
+	if got != "Media,NAS" {
+		t.Fatalf("shares = %q, want sorted Media,NAS", got)
+	}
+}
+
+func TestParseActivityEmpty(t *testing.T) {
+	act := parseActivity([]byte("{}"))
+	if act.Sessions == nil {
+		t.Fatal("sessions should be an empty slice, not nil")
+	}
+	if len(act.Sessions) != 0 || act.Locks != 0 {
+		t.Fatalf("bad empty activity: %#v", act)
+	}
+}
+
+func TestServiceNeedsRoot(t *testing.T) {
+	s := &System{Root: false}
+	for name, fn := range map[string]func() error{
+		"reload":  func() error { return s.Reload(nil) },
+		"restart": func() error { return s.Restart(nil) },
+		"boot":    func() error { return s.SetBoot(nil, true) },
+	} {
+		if err := fn(); err == nil || !strings.Contains(err.Error(), "root") {
+			t.Fatalf("%s error = %v, want a root error", name, err)
+		}
+	}
+}
+
+func TestEmptySharesSlice(t *testing.T) {
+	c, err := loadConfig(writeTemp(t, "[global]\n   workgroup = WORKGROUP\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.shares() == nil {
+		t.Fatal("shares should be an empty slice, not nil")
 	}
 }
 
