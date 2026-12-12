@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"sambista/internal/samba"
 	"sambista/internal/version"
@@ -112,6 +113,12 @@ func fatal(err error) {
 
 func printWarnings(warnings []string) {
 	for _, w := range warnings {
-		fmt.Fprintln(os.Stderr, "warning: "+w)
+		switch {
+		case strings.HasPrefix(w, "WARNING:"), strings.HasPrefix(w, "warning:"),
+			strings.HasPrefix(w, "ERROR:"), strings.HasPrefix(w, "error:"):
+			fmt.Fprintln(os.Stderr, w)
+		default:
+			fmt.Fprintln(os.Stderr, "warning: "+w)
+		}
 	}
 }

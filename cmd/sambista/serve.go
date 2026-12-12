@@ -70,7 +70,7 @@ func serve(args []string) {
 	if !*demo {
 		sys := samba.NewSystem(*common.config, stateDir)
 		if !sys.Root {
-			fmt.Println("Warning  not root; saves will fail")
+			fmt.Println("Warning  not root; saves, users, and service actions will fail")
 		}
 	}
 	fmt.Println()
