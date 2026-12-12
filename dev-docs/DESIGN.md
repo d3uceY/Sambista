@@ -7,7 +7,7 @@ Mode: Operate. A tool, not a landing page.
 - **Product.** Samba control for one Linux file server, from its terminal or the LAN.
 - **Character.** Exact, tactile, unhurried.
 - **World.** Clerk's desk: cream paper, black ink, ruled ledgers, manila tabs, one rubber stamp, a felt hat on the peg.
-- **Moments.** Service seal on Overview; share ledger with ruled rows.
+- **Moments.** Service seal on Overview; share ledger with ruled rows; release slip in Settings.
 - **Signature.** Ochre felt hat for the brand; vermillion stamp for the seal, primary action and active nav.
 
 ## Color
@@ -50,6 +50,7 @@ System fonts, offline.
 - Tables rule rows; no cards inside cards.
 - Service state: daemon row with name, dot, state, boot.
 - Backups: ruled rows with a quiet Restore action.
+- Updates: a one-line notice on Overview and a ruled release slip in Settings; version labels are quiet links, not badges.
 - Mobile: rail becomes a drawer; tables hide path and protocol columns; actions stay reachable.
 
 ## Components
@@ -62,6 +63,7 @@ System fonts, offline.
 - Icons: inline lucide paths, 16px, 1.5 stroke, muted or secondary. Empty states 18px.
 - Brand: transparent felt hat, 52px in rail, 68px on login, beside the wordmark. Decorative; the name labels it.
 - Empty states: one line, one action, no illustration.
+- Updates: the release slip uses the existing panel, facts, link and button styles. Install is the only primary action in Settings; on Overview it stays secondary so New share remains the primary action.
 
 ## Copy
 
@@ -69,7 +71,7 @@ Short labels. No periods on labels or buttons; no exclamation marks, greetings o
 
 ## States
 
-Default, hover, focus, active, disabled, loading skeleton, empty, error. Every mutation reports success or the exact failure in a toast. Destructive actions confirm and name the item.
+Default, hover, focus, active, disabled, loading skeleton, empty, error. Every mutation reports success or the exact failure in a toast. Destructive actions confirm and name the item. Updates have checking, up to date, no release, check failed, available, installing and restarting states.
 
 ## Motion
 
@@ -77,7 +79,7 @@ One curve. 150-200ms for feedback, 300ms for a dialog. Fade and 6px rise on dial
 
 ## Performance
 
-One HTML file, one CSS file, one JS file and three small PNGs (logo, favicon, touch icon). No framework, no web fonts, no external requests. SVG sprite and CSS for the rest. JSON API. Static assets cache for an hour.
+One HTML file, one CSS file, one JS file and three small PNGs (logo, favicon, touch icon). No framework, no web fonts, no browser-side external requests. SVG sprite and CSS for the rest. JSON API. Static assets cache for an hour.
 
 ## Accessibility
 

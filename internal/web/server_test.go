@@ -134,6 +134,25 @@ func TestCSRFRejected(t *testing.T) {
 	}
 }
 
+func TestUpdateGuards(t *testing.T) {
+	srv, client := testClient(t)
+
+	resp := request(t, client, "GET", srv.URL+"/api/update", "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth update status = %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	resp = request(t, client, "POST", srv.URL+"/api/login", `{"password":"demo"}`)
+	resp.Body.Close()
+
+	resp = request(t, client, "POST", srv.URL+"/api/update/install", "{}")
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("demo install status = %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+}
+
 func TestStaticAndHealth(t *testing.T) {
 	srv, _ := testClient(t)
 	resp, err := http.Get(srv.URL + "/")

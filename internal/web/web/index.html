@@ -33,6 +33,8 @@
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
   <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></symbol>
+  <symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h6"/></symbol>
 </svg>
 
 <div id="login" class="login-wrap" hidden>
@@ -47,7 +49,7 @@
     <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
     <p id="login-error" class="form-error" role="alert" hidden></p>
     <button class="btn btn-primary btn-block" type="submit">Sign in</button>
-    <p class="login-foot"><span id="login-version">Sambista</span></p>
+    <p class="login-foot"><a id="login-version" class="version-link" href="https://github.com/d3uceY/Sambista" target="_blank" rel="noopener noreferrer" title="Sambista on GitHub">Sambista</a></p>
   </form>
 </div>
 
@@ -68,7 +70,10 @@
     </nav>
     <div class="rail-foot">
       <button id="logout" class="btn btn-quiet rail-logout" type="button"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>Sign out</span></button>
-      <span class="version" id="version">v0.1.0</span>
+      <span class="rail-meta">
+        <a id="version" class="version version-link" href="https://github.com/d3uceY/Sambista" target="_blank" rel="noopener noreferrer" title="Sambista on GitHub">v0.1.0</a>
+        <a id="rail-update" class="rail-update" href="#/settings" title="Update available" hidden>update</a>
+      </span>
     </div>
   </aside>
 

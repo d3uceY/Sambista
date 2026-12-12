@@ -24,6 +24,7 @@ cmd/sambista (CLI) ──┘        │
 | `internal/samba/folder_linux.go`, `folder_other.go` | Owner/group/mode on Linux; mode-only fallback |
 | `internal/samba/demo.go`, `manager.go` | Demo data; shared Manager interface |
 | `internal/web/server.go`, `auth.go` | Routes, auth guard, JSON; hash, sessions, rate limit, cookies |
+| `internal/update/` | GitHub release check, semver, asset selection, checksum verification and atomic binary install |
 | `internal/web/web/` | index.html, app.css, app.js, logo and icons |
 | `internal/version/`, `assets/`, `dev-docs/`, `scripts/` | Version; logo sources; docs and screenshot; Playwright tools |
 
@@ -89,6 +90,14 @@ Remove runs `smbpasswd -x` and leaves the Linux account. The UI says so before a
 
 `smbstatus -j` is parsed into sessions, tcons, open_files and locks. Session shares come from tcon entries and are sorted. Locks are counted in `byte_range_locks[*].locks`, with a fallback to a legacy top-level `locks` array. Encryption and signing accept a string or `{cipher, degree}`.
 
+## Updates
+
+The web UI checks `GET /api/update` after sign-in. The server asks the GitHub API for `repos/d3uceY/Sambista/releases/latest`, caches the result for six hours and maps the release archive to the running GOOS/GOARCH (`sambista_Linux_x86_64.tar.gz` on amd64). A newer semver release sets `available`. `can_install` also requires a Linux asset, a checksum asset (`checksums.txt`) and a root-run process.
+
+The install endpoint is deliberately root-only. It downloads the archive over HTTPS, verifies its SHA-256 against the checksum asset, extracts `sambista`, runs `<new> version` as a sanity check, copies the current binary to a timestamped `.bak-*`, atomically renames the new binary over it, and asks systemd to restart `sambista` with `--no-block` after the HTTP response is flushed. The page polls `/api/session` until the new version answers, then reloads to the sign-in screen. The browser never asks for or sends a sudo password; a non-root process returns 403 and the UI points to the manual path.
+
+If no release exists, the API returns `no_releases`; a GitHub failure returns an error string and the rest of the app keeps working. `SAMBISTA_GITHUB_TOKEN` is optional for the API rate limit.
+
 ## Auth and security
 
 - One admin password. First run generates a 12-character grouped password, prints it once and stores a PBKDF2-SHA256 hash (210,000 rounds, random 16-byte salt). State file mode 0600.
@@ -124,13 +133,15 @@ Remove runs `smbpasswd -x` and leaves the Linux account. The UI says so before a
 | `POST` | `/api/service/disable` | disable at boot |
 | `POST` | `/api/backups/{name}/restore` | restore a backup |
 | `POST` | `/api/config/test` | `{valid, warnings}` |
+| `GET` | `/api/update` | current/latest release, availability, install permission, optional error |
+| `POST` | `/api/update/install` | download, verify and replace the binary; restart the service |
 | `GET` | `/api/health` | `{ok: true}` |
 
 Errors are `{error: "..."}` with 400, 401, 403, 429 or 500.
 
 ## UI
 
-Embedded with `go:embed`: one HTML file, one CSS file, one JS file and three small PNGs (logo, favicon, touch icon). No framework, web fonts or external requests. Inline SVG icons at 16px and 1.5 stroke; 18px in empty states. Visual rules: DESIGN.md.
+Embedded with `go:embed`: one HTML file, one CSS file, one JS file and three small PNGs (logo, favicon, touch icon). No framework, web fonts or browser-side external requests. Inline SVG icons at 16px and 1.5 stroke; 18px in empty states. Visual rules: DESIGN.md.
 
 248px rail, 1280px content cap, 24px gutters, 12px hairline panels. Native `<dialog>` for forms and confirmations. Mobile rail is a drawer.
 
@@ -148,7 +159,7 @@ go vet ./...
 go build -o sambista ./cmd/sambista
 ```
 
-Unit tests cover share parsing and comment preservation, add/delete, validation, pdbedit flags, smbstatus JSON, crypto labels, owner defaults, folder mode/creation, restore, rejected config, login, CSRF and the service/backup API.
+Unit tests cover share parsing and comment preservation, add/delete, validation, pdbedit flags, smbstatus JSON, crypto labels, owner defaults, folder mode/creation, restore, rejected config, login, CSRF, the service/backup API and the update version/asset/checksum/install path.
 
 `scripts/smoke.cjs` covers share create/edit/delete with folder fields, user create/password/toggle/delete, config test, backup restore, boot toggle and reload. `scripts/shoot.cjs` writes the overview screenshot to `dev-docs/screenshots`.
 

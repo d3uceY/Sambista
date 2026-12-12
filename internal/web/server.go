@@ -2,22 +2,29 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"io/fs"
+	"log"
 	"net/http"
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
 	"sambista/internal/samba"
+	"sambista/internal/update"
 	appversion "sambista/internal/version"
 )
 
 type Server struct {
-	mgr  samba.Manager
-	auth *Auth
-	demo bool
-	web  fs.FS
+	mgr     samba.Manager
+	auth    *Auth
+	demo    bool
+	web     fs.FS
+	updates *update.Manager
 }
 
 func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
@@ -25,7 +32,9 @@ func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	s := &Server{mgr: mgr, auth: auth, demo: demo, web: web}
+	updates := update.New(appversion.Version)
+	updates.AllowInstall = !demo && runtime.GOOS == "linux" && os.Geteuid() == 0
+	s := &Server{mgr: mgr, auth: auth, demo: demo, web: web, updates: updates}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/session", s.handleSession)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
@@ -49,6 +58,8 @@ func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
 	mux.HandleFunc("POST /api/service/disable", s.guard(s.handleBoot(false)))
 	mux.HandleFunc("POST /api/backups/{name}/restore", s.guard(s.handleRestore))
 	mux.HandleFunc("POST /api/config/test", s.guard(s.handleTest))
+	mux.HandleFunc("GET /api/update", s.guard(s.handleUpdateCheck))
+	mux.HandleFunc("POST /api/update/install", s.guard(s.handleUpdateInstall))
 	mux.HandleFunc("GET /", s.handleStatic)
 	return securityHeaders(mux)
 }
@@ -302,6 +313,54 @@ func (s *Server) handleTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	st := s.updates.Check(r.Context(), r.URL.Query().Get("refresh") == "1")
+	if s.demo {
+		st.CanInstall = false
+		if st.Available {
+			st.Reason = "Updates are disabled in demo mode."
+		}
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
+	if s.demo {
+		fail(w, http.StatusForbidden, "Updates are disabled in demo mode")
+		return
+	}
+	if os.Geteuid() != 0 {
+		fail(w, http.StatusForbidden, "Run sambista as root to install updates")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	defer cancel()
+	res, err := s.updates.Install(ctx)
+	if err != nil {
+		fail(w, http.StatusBadRequest, sanitizeError(err))
+		return
+	}
+	res.Restarting = update.SystemdManaged()
+	writeJSON(w, http.StatusOK, res)
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	if res.Restarting {
+		go restartSambista()
+	}
+}
+
+func restartSambista() {
+	time.Sleep(800 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "systemctl", "--no-block", "restart", "sambista").CombinedOutput()
+	if err != nil {
+		log.Printf("sambista: restart after update failed: %v %s", err, strings.TrimSpace(string(out)))
+	}
 }
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {

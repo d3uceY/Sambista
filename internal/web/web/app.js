@@ -8,8 +8,10 @@ const modal = $('#modal');
 const toastEl = $('#toast');
 const rail = $('#rail');
 const mobileNav = window.matchMedia('(max-width: 900px)');
-const state = { route: 'overview', load: 0, session: null, overview: null };
+const state = { route: 'overview', load: 0, session: null, overview: null, update: null, updateLoading: false };
 const SVGNS = 'http://www.w3.org/2000/svg';
+const REPO_URL = 'https://github.com/d3uceY/Sambista';
+const RELEASES_URL = REPO_URL + '/releases';
 
 function el(tag, attrs) {
   const node = document.createElement(tag);
@@ -209,9 +211,233 @@ function toast(message, bad) {
   toast._timer = setTimeout(() => { toastEl.hidden = true; }, 4500);
 }
 
+
+function setVersion(version) {
+  if (!version) return;
+  version = String(version).replace(/^v/, '');
+  const versionEl = $('#version');
+  const loginEl = $('#login-version');
+  versionEl.textContent = 'v' + version;
+  versionEl.title = 'Sambista v' + version + ' on GitHub';
+  loginEl.textContent = 'Sambista ' + version;
+  loginEl.title = 'Sambista v' + version + ' on GitHub';
+}
+
+function syncUpdateChrome() {
+  const link = $('#rail-update');
+  if (!link) return;
+  const u = state.update;
+  const available = !!(u && u.available);
+  link.hidden = !available;
+  if (available) link.title = 'Sambista ' + u.latest + ' is available';
+}
+
+async function loadUpdate(force) {
+  if (!state.session || state.session.demo || state.updateLoading) return;
+  state.updateLoading = true;
+  try {
+    state.update = await api('/api/update' + (force ? '?refresh=1' : ''));
+  } catch (e) {
+    if (e.message === 'Sign in required') return;
+    state.update = {
+      current: state.session.version || '',
+      available: false,
+      can_install: false,
+      error: e.message,
+      repo_url: REPO_URL,
+      releases_url: RELEASES_URL
+    };
+  } finally {
+    state.updateLoading = false;
+  }
+  syncUpdateChrome();
+  if (modal.open) return;
+  if (state.route === 'settings') {
+    renderRoute();
+  } else if (state.route === 'overview') {
+    insertUpdateNotice();
+  }
+}
+
+function insertUpdateNotice() {
+  const current = view.querySelector('.notice.update');
+  if (current) current.remove();
+  const u = state.update;
+  if (!u || !u.available) return;
+  const grid = view.querySelector('.overview-grid');
+  if (!grid) return;
+  grid.before(updateNotice(u));
+}
+
+function updateNotice(u) {
+  const actions = [
+    el('a', {
+      class: 'btn btn-quiet btn-sm', href: u.release_url || RELEASES_URL,
+      target: '_blank', rel: 'noopener noreferrer'
+    }, icon('external-link'), el('span', { text: 'Release notes' }))
+  ];
+  if (u.can_install) {
+    actions.push(btn('Install update', { small: true, onClick: () => openUpdateDialog(u) }));
+  } else {
+    actions.push(el('a', { class: 'btn btn-quiet btn-sm', href: '#/settings' }, 'Details'));
+  }
+  return el('div', { class: 'notice update' },
+    icon('download'),
+    el('div', { class: 'notice-body' },
+      el('strong', {}, 'Sambista ',
+        el('a', { class: 'version-link', href: u.release_url || RELEASES_URL, target: '_blank', rel: 'noopener noreferrer' }, u.latest),
+        ' is available'),
+      el('p', { class: 'panel-note' }, 'You’re on ',
+        el('a', { class: 'version-link', href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, u.current), '.')
+    ),
+    el('div', { class: 'notice-actions' }, actions)
+  );
+}
+
+function updateFact(label, value) {
+  return el('div', {},
+    el('dt', { text: label }),
+    el('dd', {}, value)
+  );
+}
+
+function updatesPanel() {
+  const u = state.update;
+  if (state.session && state.session.demo) {
+    return panel('Updates', el('p', { class: 'panel-note', text: 'Updates are disabled in demo mode.' }), {
+      className: 'span-2 updates-panel'
+    });
+  }
+  if (!u) {
+    return panel('Updates', el('p', { class: 'panel-note', text: state.updateLoading ? 'Checking for updates…' : 'Update status is not available yet.' }), {
+      className: 'span-2 updates-panel'
+    });
+  }
+  if (u.error) {
+    return panel('Updates', el('div', {},
+      el('p', { class: 'panel-note', text: 'Could not check for updates.' }),
+      el('p', { class: 'panel-note update-note', text: u.error }),
+      el('div', { class: 'update-actions' },
+        btn('Check again', { quiet: true, icon: 'refresh', onClick: () => loadUpdate(true) }),
+        el('a', { class: 'btn btn-quiet', href: RELEASES_URL, target: '_blank', rel: 'noopener noreferrer' }, icon('external-link'), el('span', { text: 'Releases on GitHub' }))
+      )
+    ), { className: 'span-2 updates-panel' });
+  }
+
+  const current = u.current || (state.session && state.session.version) || 'unknown';
+  if (u.no_releases) {
+    return panel('Updates', el('div', {},
+      el('p', { class: 'panel-note', text: 'No releases published yet.' }),
+      el('p', { class: 'panel-note update-note' }, 'Installed: ',
+        el('a', { class: 'version-link', href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, 'v' + current)),
+      el('div', { class: 'update-actions' },
+        el('a', { class: 'btn btn-quiet', href: RELEASES_URL, target: '_blank', rel: 'noopener noreferrer' }, icon('external-link'), el('span', { text: 'Releases on GitHub' })),
+        btn('Check again', { quiet: true, icon: 'refresh', onClick: () => loadUpdate(true) })
+      )
+    ), { className: 'span-2 updates-panel' });
+  }
+
+  const facts = [];
+  facts.push(updateFact('Installed', el('a', { class: 'version-link', href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, 'v' + current)));
+  if (u.latest) facts.push(updateFact('Latest', el('a', { class: 'version-link', href: u.release_url || RELEASES_URL, target: '_blank', rel: 'noopener noreferrer' }, 'v' + u.latest)));
+  if (u.published_at) facts.push(updateFact('Released', fmtDate(u.published_at)));
+  if (u.asset_size) facts.push(updateFact('Download', fmtBytes(u.asset_size)));
+
+  const actions = [
+    el('a', { class: 'btn btn-quiet', href: u.release_url || RELEASES_URL, target: '_blank', rel: 'noopener noreferrer' }, icon('external-link'), el('span', { text: 'Release notes' })),
+    btn('Check again', { quiet: true, icon: 'refresh', onClick: () => loadUpdate(true) })
+  ];
+  if (u.can_install) actions.unshift(btn('Install update', { primary: true, icon: 'download', onClick: () => openUpdateDialog(u) }));
+
+  const note = u.available
+    ? (u.can_install ? 'Downloads from GitHub, checks the SHA-256 and restarts Sambista.' : (u.reason || 'Automatic install is not available.'))
+    : (u.reason || 'Up to date.');
+
+  return panel('Updates', el('div', { class: 'updates-body' },
+    el('div', {},
+      el('dl', { class: 'update-facts' }, facts),
+      el('p', { class: 'panel-note update-note', text: note })
+    ),
+    el('div', { class: 'update-actions' }, actions)
+  ), { className: 'span-2 updates-panel' });
+}
+
+function openUpdateDialog(u) {
+  if (!u || !u.can_install) {
+    toast(u && u.reason ? u.reason : 'This update cannot be installed from here', true);
+    return;
+  }
+  const current = u.current || (state.session && state.session.version) || 'unknown';
+  const status = el('p', { class: 'update-status', role: 'status', hidden: true });
+  const body = el('div', {},
+    el('div', { class: 'update-route' },
+      el('a', { class: 'version-link', href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, 'v' + current),
+      icon('arrow-right'),
+      el('a', { class: 'version-link', href: u.release_url || RELEASES_URL, target: '_blank', rel: 'noopener noreferrer' }, 'v' + u.latest)
+    ),
+    el('p', { class: 'panel-note update-note', text: 'Downloads from GitHub and checks the SHA-256 before replacing the binary.' }),
+    el('p', { class: 'panel-note update-note', text: 'Samba keeps running. Sambista restarts and the page reconnects.' }),
+    status,
+    el('p', { class: 'form-error', role: 'alert', hidden: true })
+  );
+  openDialog({
+    title: 'Install update',
+    busyLabel: 'Installing',
+    body,
+    actions: [
+      btn('Cancel', { onClick: closeModal }),
+      el('button', { class: 'btn btn-primary', type: 'submit', text: 'Install update' })
+    ],
+    onSubmit: async () => {
+      status.hidden = false;
+      status.textContent = 'Downloading and verifying…';
+      try {
+        const res = await api('/api/update/install', { method: 'POST', json: {} });
+        if (!res.restarting) {
+          closeModal();
+          toast('Installed. Restart Sambista to finish.');
+          loadUpdate(true);
+          return;
+        }
+        status.textContent = 'Restarting Sambista…';
+        const ok = await waitForVersion(res.version);
+        if (!ok) throw new Error('Sambista was updated but did not come back. Check the service.');
+        status.textContent = 'Updated to v' + res.version + '. Reloading…';
+        setTimeout(() => location.reload(), 700);
+      } catch (e) {
+        const raced = /Cannot reach|Failed to fetch|NetworkError|Load failed/i.test(e.message);
+        if (raced && u.latest && await waitForVersion(u.latest)) {
+          status.textContent = 'Updated. Reloading…';
+          setTimeout(() => location.reload(), 700);
+          return;
+        }
+        status.hidden = true;
+        throw e;
+      }
+    }
+  });
+}
+
+async function waitForVersion(version) {
+  const until = Date.now() + 30000;
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    try {
+      const res = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) continue;
+      const session = await res.json();
+      if (session.version === version) return true;
+    } catch (e) { /* service is restarting */ }
+  }
+  return false;
+}
+
 function showLogin() {
   if (modal.open) closeModal();
   closeNav();
+  state.update = null;
+  state.updateLoading = false;
+  syncUpdateChrome();
   document.title = 'Sambista';
   app.hidden = true;
   login.hidden = false;
@@ -445,9 +671,12 @@ async function viewOverview(load) {
       btn('Test config', { onClick: testConfig })
     );
     const notices = (ov.notices || []).map((n) => notice(n, false));
-    view.replaceChildren(head, ...notices, el('div', { class: 'overview-grid' },
+    const kids = [head, ...notices];
+    if (state.update && state.update.available) kids.push(updateNotice(state.update));
+    kids.push(el('div', { class: 'overview-grid' },
       serverPanel(ov), servicePanel(ov), sharesPanel(ov), connectionsPanel(ov)
     ));
+    view.replaceChildren(...kids);
   } catch (e) {
     if (e.message !== 'Sign in required') errorView('Overview', e, load);
   }
@@ -661,6 +890,7 @@ async function viewSettings(load) {
     kids.push(el('div', { class: 'settings-grid' },
       panel('Service', serviceBody),
       panel('Configuration', configBody),
+      updatesPanel(),
       panel('Server', serverBody, { className: 'span-2' }),
       panel('Backups', backupsBody, { className: 'span-2' })
     ));
@@ -1008,6 +1238,7 @@ $('#login-form').addEventListener('submit', async (e) => {
     $('#password').value = '';
     showApp();
     await boot();
+    loadUpdate();
   } catch (ex) {
     err.textContent = ex.message;
     err.hidden = false;
@@ -1055,14 +1286,12 @@ modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); }
     s = await res.json();
   } catch (e) { s = {}; }
   state.session = s;
-  if (s.version) {
-    $('#version').textContent = 'v' + s.version;
-    $('#login-version').textContent = 'Sambista ' + s.version;
-  }
+  setVersion(s.version);
   if (s.demo) $('#demo-badge').hidden = false;
   if (s.authenticated) {
     showApp();
     await boot();
+    loadUpdate();
   } else {
     showLogin();
   }

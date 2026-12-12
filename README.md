@@ -78,13 +78,23 @@ Commands that touch Samba accept `--config PATH` and `--state-dir DIR`. Password
 2. Open the printed LAN URL from any machine on the same network.
 3. Sign in with the admin password.
 
-The page is one HTML file, one CSS file and one JS file, plus a small logo, embedded in the binary. No CDN, no build step, no external requests. About 85KB uncompressed.
+The page is one HTML file, one CSS file and one JS file, plus a small logo, embedded in the binary. No CDN, no build step and no browser-side external assets.
 
 ![Sambista overview](dev-docs/screenshots/overview.png)
 
 Screenshot uses demo data.
 
 The share form edits the managed keys and leaves the rest of smb.conf alone.
+
+## Updates
+
+After sign-in, Sambista checks the latest GitHub release for this repository. The version labels link to the repository and its releases; when a newer release exists, Overview and Settings offer the update.
+
+Installing an update from the UI requires Sambista to run as root, as the systemd unit does. It downloads the Linux archive, verifies the SHA-256 checksum, backs up the current binary, replaces it and restarts `sambista.service`. The admin password and Samba config are untouched; web sessions are in memory, so sign in again after the restart. Sambista never asks for a root or sudo password in the browser. If it is not running as root, it shows the manual command instead.
+
+Releases are built by the tag-driven workflow in `.github/workflows/release.yaml`; push a version tag to publish the Linux archives and `checksums.txt`. Until a release exists, Settings says so.
+
+Set `SAMBISTA_GITHUB_TOKEN` in the service environment (for example with `systemctl edit sambista`) to use a token for GitHub API checks if the server hits the unauthenticated rate limit.
 
 ## Demo
 
@@ -102,6 +112,7 @@ Password: `demo`. Changes stay in memory.
 - `testparm` gates every save. The live file is replaced only after it passes.
 - The previous file is copied to `<state>/backups` before each write; the last 20 are kept and can be restored.
 - `smbcontrol all reload-config` applies changes without dropping connections.
+- Updates are downloaded over HTTPS, verified against the release checksum and installed only by a root-run service. The browser never receives or sends a sudo password.
 - One admin password, PBKDF2-SHA256 with 210k rounds, HttpOnly SameSite=Strict session, 5-attempt login limit.
 - Mutations require JSON; cross-origin requests are rejected.
 
