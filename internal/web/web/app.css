@@ -92,9 +92,8 @@ button { cursor: pointer; }
 .rail .rail-close { display: none; position: absolute; top: 20px; right: 12px; }
 .rail-foot {
   margin-top: auto; padding-top: 16px; border-top: 1px solid var(--rule);
-  display: grid; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
-.rail-host { display: flex; align-items: center; gap: 8px; font: 12px/1.4 var(--mono); color: var(--muted); }
 .rail-logout { justify-content: flex-start; height: 32px; padding: 0 8px; font-size: 13px; }
 .version { font: 11px/1.2 var(--mono); color: var(--muted); }
 
@@ -177,6 +176,7 @@ button { cursor: pointer; }
 .panel-link .icon { width: 14px; height: 14px; }
 .panel-body { padding: 20px; }
 .panel-note { font-size: 13px; line-height: 1.5; color: var(--ink2); margin: 0; }
+.server-note { margin-top: 14px; }
 .panel-note .icon { vertical-align: -2px; margin-right: 2px; color: var(--amber); }
 
 /* Overview */
@@ -395,6 +395,7 @@ dialog[open] { animation: rise .18s var(--ease); }
 }
 
 @media (max-width: 900px) {
+  body.nav-locked { overflow: hidden; }
   .shell { display: block; }
   .settings-grid .span-2 .fact-list { grid-template-columns: 1fr; }
   .rail {

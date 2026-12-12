@@ -6,6 +6,8 @@ const app = $('#app');
 const login = $('#login');
 const modal = $('#modal');
 const toastEl = $('#toast');
+const rail = $('#rail');
+const mobileNav = window.matchMedia('(max-width: 900px)');
 const state = { route: 'overview', load: 0, session: null, overview: null };
 const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -185,10 +187,18 @@ function timeAgo(value) {
   return Math.round(s / 86400) + 'd ago';
 }
 
+function syncRail() {
+  rail.inert = mobileNav.matches && !app.classList.contains('nav-open');
+}
+
 function closeNav() {
+  const hadFocus = rail.contains(document.activeElement);
   app.classList.remove('nav-open');
   $('#scrim').hidden = true;
   $('#menu').setAttribute('aria-expanded', 'false');
+  document.body.classList.remove('nav-locked');
+  syncRail();
+  if (hadFocus) $('#menu').focus();
 }
 
 function toast(message, bad) {
@@ -201,6 +211,8 @@ function toast(message, bad) {
 
 function showLogin() {
   if (modal.open) closeModal();
+  closeNav();
+  document.title = 'Sambista';
   app.hidden = true;
   login.hidden = false;
   $('#login-error').hidden = true;
@@ -210,6 +222,7 @@ function showLogin() {
 function showApp() {
   login.hidden = true;
   app.hidden = false;
+  syncRail();
 }
 
 async function api(path, opts) {
@@ -240,10 +253,8 @@ function setStatus(ov) {
   const active = !!smbd.active;
   const cls = 'status-dot ' + (active ? 'ok' : 'bad');
   $('#status-dot').className = cls;
-  $('#rail-dot').className = cls;
   const addr = ov.host && ov.host.addresses && ov.host.addresses[0] ? ' · ' + ov.host.addresses[0] : '';
   $('#status-text').textContent = 'smbd ' + (smbd.state || 'unknown') + addr;
-  $('#rail-host').textContent = ov.host && ov.host.name ? ov.host.name : 'server';
 }
 
 function daemonState(d) {
@@ -380,16 +391,17 @@ function servicePanel(ov) {
 }
 
 function sharesPanel(ov) {
-  if (!ov.shares.length) {
+  const shares = ov.shares || [];
+  if (!shares.length) {
     return panel('Shares', emptyState('folder', 'No shares yet', 'Add a folder to the network.', 'New share', () => openShareForm(null)), { flush: true, className: 'shares-panel' });
   }
-  const rows = ov.shares.slice(0, 5).map((s) => el('tr', {},
+  const rows = shares.slice(0, 5).map((s) => el('tr', {},
     td(el('div', { class: 'cell-name' }, icon('folder'), el('span', { text: s.name }))),
-    td(el('span', { class: 'path', text: s.path, title: s.path })),
+    td(el('span', { class: 'path', text: s.path, title: s.path }), 'hide-sm'),
     td(s.valid_users || 'All users')
   ));
   const table = el('table', { class: 'ledger' },
-    el('thead', {}, el('tr', {}, th('Name'), th('Path'), th('Access'))),
+    el('thead', {}, el('tr', {}, th('Name'), th('Path', 'hide-sm'), th('Access'))),
     el('tbody', {}, rows)
   );
   return panel('Shares', table, {
@@ -399,7 +411,7 @@ function sharesPanel(ov) {
 }
 
 function connectionsPanel(ov) {
-  const sessions = ov.activity.sessions || [];
+  const sessions = (ov.activity && ov.activity.sessions) || [];
   let body;
   if (!sessions.length) {
     body = emptyState('activity', 'No open connections', 'Samba reports none.', null, null);
@@ -547,14 +559,15 @@ async function viewActivity(load) {
     const act = await api('/api/activity');
     if (load !== state.load) return;
     done();
-    const meta = plural(act.sessions.length, 'connection') + ' · ' + plural(act.open_files, 'open file') + ' · ' + plural(act.locks, 'lock');
+    const sessions = act.sessions || [];
+    const meta = plural(sessions.length, 'connection') + ' · ' + plural(act.open_files, 'open file') + ' · ' + plural(act.locks, 'lock');
     const head = page('Activity', meta, btn('Refresh', { onClick: () => renderRoute(), icon: 'refresh' }));
     const kids = [head];
     if (act.notice) kids.push(notice(act.notice, false));
-    if (!act.sessions.length) {
+    if (!sessions.length) {
       kids.push(panel('', emptyState('activity', 'No open connections', 'Samba reports none.', null, null), { flush: true }));
     } else {
-      const rows = act.sessions.map((s) => el('tr', {},
+      const rows = sessions.map((s) => el('tr', {},
         td(el('div', { class: 'cell-name', text: s.user })),
         td(el('div', {},
           el('div', { text: s.machine || '—' }),
@@ -592,7 +605,7 @@ async function viewSettings(load) {
     const head = page('Settings', 'Configuration and service');
     const kids = [head];
     if (state.session && state.session.demo) kids.push(notice('Demo mode. Changes stay in memory.', false));
-    if (!ov.host.root) kids.push(notice('Not running as root. Saves and user changes will fail.', true));
+    if (!ov.host.root) kids.push(notice('Not running as root. Saves, user changes, and service actions will fail.', true));
 
     const smbd = daemonState(ov.service.smbd);
     const nmbd = daemonState(ov.service.nmbd);
@@ -630,7 +643,7 @@ async function viewSettings(load) {
         el('div', {}, el('dt', { text: 'Address' }), el('dd', { text: ov.host.addresses && ov.host.addresses.length ? ov.host.addresses.join(', ') : 'none' })),
         el('div', {}, el('dt', { text: 'Root' }), el('dd', { text: ov.host.root ? 'yes' : 'no' }))
       ),
-      el('p', { class: 'panel-note' }, 'Reset the admin password with ', el('span', { class: 'inline-code', text: 'sambista passwd' }), '.'),
+      el('p', { class: 'panel-note server-note' }, 'Reset the admin password with ', el('span', { class: 'inline-code', text: 'sambista passwd' }), '.'),
       el('div', { class: 'actions-row' }, btn('Sign out', { onClick: logout, icon: 'logout' }))
     );
 
@@ -660,6 +673,7 @@ async function viewSettings(load) {
 /* Dialogs */
 function openDialog(opts) {
   closeModal();
+  const busyLabel = opts.busyLabel || 'Saving';
   const form = el('form', { class: 'dialog-form' });
   const head = el('div', { class: 'dialog-head' },
     el('div', {},
@@ -671,12 +685,16 @@ function openDialog(opts) {
   const body = el('div', { class: 'dialog-body' }, opts.body);
   const actions = el('div', { class: 'dialog-actions' }, opts.actions || []);
   form.append(head, body, actions);
+  form.addEventListener('input', () => {
+    const err = form.querySelector('.form-error');
+    if (err) err.hidden = true;
+  });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const submit = form.querySelector('button[type="submit"]');
     const err = form.querySelector('.form-error');
     if (err) err.hidden = true;
-    if (submit) { submit.disabled = true; submit.dataset.label = submit.textContent; submit.textContent = 'Saving'; }
+    if (submit) { submit.disabled = true; submit.dataset.label = submit.textContent; submit.textContent = busyLabel; }
     try {
       await opts.onSubmit(form);
     } catch (ex) {
@@ -706,10 +724,14 @@ function openInfo(title, subtitle, body) {
   });
 }
 
-function openConfirm(title, message, label, action) {
+function openConfirm(title, message, label, action, busyLabel) {
   openDialog({
     title,
-    body: el('p', { class: 'panel-note', text: message }),
+    busyLabel,
+    body: el('div', {},
+      el('p', { class: 'panel-note', text: message }),
+      el('p', { class: 'form-error', role: 'alert', hidden: true })
+    ),
     actions: [
       btn('Cancel', { onClick: closeModal }),
       el('button', { class: 'btn btn-danger', type: 'submit', text: label })
@@ -827,7 +849,7 @@ function confirmDeleteShare(share) {
     if (res.warnings && res.warnings.length) toast('Deleted. ' + res.warnings[0], true);
     else toast('Share deleted');
     renderRoute();
-  });
+  }, 'Deleting');
 }
 
 function openUserForm() {
@@ -916,7 +938,7 @@ function confirmDeleteUser(user) {
     closeModal();
     toast('Samba access removed');
     renderRoute();
-  });
+  }, 'Removing');
 }
 
 /* Service and config */
@@ -942,7 +964,7 @@ function confirmRestart() {
     closeModal();
     toast('Samba restarted');
     renderRoute();
-  });
+  }, 'Restarting');
 }
 
 function restoreBackup(b) {
@@ -952,7 +974,7 @@ function restoreBackup(b) {
     if (res.warnings && res.warnings.length) toast('Restored. ' + res.warnings[0], true);
     else toast('Config restored');
     renderRoute();
-  });
+  }, 'Restoring');
 }
 
 function fmtBytes(n) {
@@ -1007,6 +1029,18 @@ $('#menu').addEventListener('click', () => {
   const open = app.classList.toggle('nav-open');
   $('#scrim').hidden = !open;
   $('#menu').setAttribute('aria-expanded', open ? 'true' : 'false');
+  document.body.classList.toggle('nav-locked', open && mobileNav.matches);
+  syncRail();
+  if (open) $('#close-nav').focus();
+});
+mobileNav.addEventListener('change', () => {
+  if (!mobileNav.matches) {
+    app.classList.remove('nav-open');
+    $('#scrim').hidden = true;
+    $('#menu').setAttribute('aria-expanded', 'false');
+    document.body.classList.remove('nav-locked');
+  }
+  syncRail();
 });
 $('#scrim').addEventListener('click', closeNav);
 $('#close-nav').addEventListener('click', closeNav);
