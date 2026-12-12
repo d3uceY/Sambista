@@ -43,7 +43,7 @@ System fonts, offline.
 
 ## Layout
 
-- Rail 248px: brand, five sections, host, sign out.
+- Rail 248px: brand, five sections, sign out and version.
 - Content max 1280px; 32px page padding; 24px panel gap.
 - Page header: serif title, mono meta, actions right.
 - Overview: server seal and facts, daemon states, share ledger, connections.

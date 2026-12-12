@@ -43,7 +43,7 @@ No third-party Go modules. Standard library only.
 | `smbstatus -j` | Sessions, shares, open files, locks |
 | `chown`, `chmod` | Share folder owner, group and mode |
 
-`smbstatus` and `pdbedit` require root. Non-root runs show a notice instead of an empty list.
+`smbstatus` and `pdbedit` require root. Non-root runs show a notice and return empty arrays so the page still renders.
 
 ## Config editing
 
@@ -69,7 +69,7 @@ Existing folders change only with `apply_permissions`. The Shares table shows `o
 
 ## Service and boot
 
-`Service` holds separate `smbd` and `nmbd` states plus the version. `Restart` and `SetBoot` act on units that exist; a missing `nmbd` is skipped. `Reload` uses `smbcontrol all reload-config`, falling back to `systemctl reload smbd`.
+`Service` holds separate `smbd` and `nmbd` states plus the version. `Restart` and `SetBoot` act on units that exist; a missing `nmbd` is skipped. `Reload` uses `smbcontrol all reload-config`, falling back to `systemctl reload smbd`. Non-root service actions return `service control needs root` without calling systemd, and systemctl work is time-limited.
 
 ## Backups and restore
 
@@ -87,7 +87,7 @@ Remove runs `smbpasswd -x` and leaves the Linux account. The UI says so before a
 
 ## Activity
 
-`smbstatus -j` is parsed into sessions, tcons, open_files and locks. Session shares come from tcon entries. Encryption and signing accept a string or `{cipher, degree}`.
+`smbstatus -j` is parsed into sessions, tcons, open_files and locks. Session shares come from tcon entries and are sorted. Locks are counted in `byte_range_locks[*].locks`, with a fallback to a legacy top-level `locks` array. Encryption and signing accept a string or `{cipher, degree}`.
 
 ## Auth and security
 
