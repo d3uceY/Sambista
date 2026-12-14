@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<meta name="theme-color" content="#f4efe4">
+<meta name="theme-color" content="#eeeeee">
 <meta name="description" content="Samba control for one Linux file server">
 <title>Sambista</title>
-<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=2">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
+<link rel="preload" href="/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
 </head>
@@ -16,10 +17,11 @@
 <a class="skip" href="#view">Skip to content</a>
 
 <svg class="sprite" aria-hidden="true" focusable="false">
-  <symbol id="i-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></symbol>
+  <symbol id="i-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
   <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2Z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
@@ -35,55 +37,95 @@
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></symbol>
   <symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
 </svg>
 
 <div id="login" class="login-wrap" hidden>
-  <form id="login-form" class="login-card">
-    <div class="brand brand-login">
-      <img class="brand-mark" src="/logo.png" alt="" width="240" height="153">
-      <span class="brand-text"><strong>Sambista</strong><small>Samba control</small></span>
-    </div>
-    <h1>Sign in</h1>
-    <p class="login-note">Admin password for this server</p>
-    <label class="field-label" for="password">Password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
-    <p id="login-error" class="form-error" role="alert" hidden></p>
-    <button class="btn btn-primary btn-block" type="submit">Sign in</button>
-    <p class="login-foot"><a id="login-version" class="version-link" href="https://github.com/d3uceY/Sambista" target="_blank" rel="noopener noreferrer" title="Sambista on GitHub">Sambista</a></p>
-  </form>
+  <div class="login-card">
+    <aside class="login-aside">
+      <div class="brand brand-login">
+        <span class="brand-disc"><img class="brand-mark" src="/logo.png?v=2" alt="" width="240" height="153"></span>
+        <span class="brand-login-name">Sambista</span>
+      </div>
+      <div class="login-pitch">
+        <p class="login-line">Samba control for one Linux file server.</p>
+        <p class="login-blurb">Shares, users, connections and service.</p>
+      </div>
+      <p class="login-fine" id="login-fine">One admin. Any browser on the LAN.</p>
+    </aside>
+    <form id="login-form" class="login-pane">
+      <h1>Sign in</h1>
+      <p class="login-note" id="login-note">Admin password for this server</p>
+      <label class="field-label" for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+      <p id="login-error" class="form-error" role="alert" hidden></p>
+      <button class="btn btn-primary btn-block" type="submit">Sign in</button>
+      <p class="login-foot"><a id="login-version" class="version-link" href="https://github.com/d3uceY/Sambista" target="_blank" rel="noopener noreferrer" title="Sambista on GitHub">Sambista</a></p>
+    </form>
+  </div>
 </div>
 
 <div id="app" class="shell" hidden>
   <div id="scrim" class="scrim" hidden></div>
   <aside class="rail" id="rail" aria-label="Primary">
-    <a class="brand" href="#/overview">
-      <img class="brand-mark" src="/logo.png" alt="" width="240" height="153">
-      <span class="brand-text"><strong>Sambista</strong><small>Samba control</small></span>
+    <a class="brand" href="#/overview" aria-label="Sambista overview">
+      <span class="brand-tile"><img class="brand-mark" src="/logo.png?v=2" alt="" width="240" height="153"></span>
+      <span class="brand-copy"><span class="brand-name">Sambista</span><span class="brand-sub">Samba control</span></span>
     </a>
     <button id="close-nav" class="icon-btn rail-close" type="button" aria-label="Close navigation"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
-    <nav class="nav">
-      <a href="#/overview" data-route="overview"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg><span>Overview</span></a>
-      <a href="#/shares" data-route="shares"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Shares</span></a>
-      <a href="#/users" data-route="users"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>Users</span></a>
-      <a href="#/activity" data-route="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a>
-      <a href="#/settings" data-route="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
+    <nav class="nav nav-main" aria-label="Sections">
+      <a class="nav-link" href="#/overview" data-route="overview"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg><span>Overview</span></a>
+      <a class="nav-link" href="#/shares" data-route="shares"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Shares</span></a>
+      <a class="nav-link" href="#/users" data-route="users"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>Users</span></a>
+      <a class="nav-link" href="#/activity" data-route="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a>
+      <a class="nav-link" href="#/monitor" data-route="monitor"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span>Monitor</span></a>
     </nav>
     <div class="rail-foot">
-      <button id="logout" class="btn btn-quiet rail-logout" type="button"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>Sign out</span></button>
+      <button id="logout" class="rail-logout" type="button"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>Sign out</span></button>
       <span class="rail-meta">
-        <a id="version" class="version version-link" href="https://github.com/d3uceY/Sambista" target="_blank" rel="noopener noreferrer" title="Sambista on GitHub">v0.1.0</a>
+        <a id="version" class="version version-link" href="https://github.com/d3uceY/Sambista" target="_blank" rel="noopener noreferrer" title="Sambista on GitHub" hidden></a>
         <a id="rail-update" class="rail-update" href="#/settings" title="Update available" hidden>update</a>
       </span>
     </div>
+    <nav class="nav nav-bottom" aria-label="Settings">
+      <a class="nav-link" href="#/settings" data-route="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
+    </nav>
   </aside>
 
   <div class="main">
     <header class="topbar">
-      <button id="menu" class="icon-btn menu-btn" type="button" aria-label="Open navigation" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
-      <div class="top-status"><span class="status-dot" id="status-dot" aria-hidden="true"></span><span id="status-text">Connecting</span></div>
+      <button id="menu" class="icon-btn menu-btn" type="button" aria-label="Open navigation" aria-controls="rail" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+      <div class="search-wrap">
+        <form id="search-form" class="search" role="search">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="search" name="q" type="search" placeholder="Search..." autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" aria-label="Search Sambista">
+        </form>
+        <div id="search-results" class="search-results" role="listbox" aria-label="Search results" hidden></div>
+      </div>
       <div class="top-actions">
-        <span id="demo-badge" class="demo-badge" hidden>Demo</span>
-        <button id="refresh" class="btn btn-quiet" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span class="refresh-label">Refresh</span></button>
+        <button id="bell" class="icon-btn bell-btn" type="button" aria-label="Alerts" title="Alerts" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span id="alert-dot" class="alert-dot" hidden></span></button>
+        <div class="profile-wrap">
+          <button id="profile" class="profile-btn" type="button" aria-label="Account menu for Admin" aria-expanded="false" aria-controls="profile-menu">
+            <span class="avatar"><img src="/logo.png?v=2" alt="" width="240" height="153"></span>
+            <span class="profile-copy"><strong>Admin</strong><small id="profile-role">Sambista</small></span>
+            <svg class="icon chev" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+          </button>
+          <div id="profile-menu" class="profile-menu" hidden>
+            <div class="profile-pop-head">
+              <span class="pop-label">Server</span>
+              <strong id="profile-host">Sambista</strong>
+              <small id="profile-addr">Signed in as Admin</small>
+            </div>
+            <a class="menu-item" href="#/settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
+            <button id="profile-refresh" class="menu-item" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Refresh</span></button>
+            <button id="profile-logout" class="menu-item" type="button"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>Sign out</span></button>
+            <p id="profile-demo" class="profile-demo" hidden>Demo mode. Changes stay in memory.</p>
+          </div>
+        </div>
       </div>
     </header>
     <main id="view" class="view" tabindex="-1"></main>

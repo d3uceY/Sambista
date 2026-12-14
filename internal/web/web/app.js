@@ -7,8 +7,32 @@ const login = $('#login');
 const modal = $('#modal');
 const toastEl = $('#toast');
 const rail = $('#rail');
-const mobileNav = window.matchMedia('(max-width: 900px)');
-const state = { route: 'overview', load: 0, session: null, overview: null, update: null, updateLoading: false };
+const mobileNav = window.matchMedia('(max-width: 1000px)');
+const searchForm = $('#search-form');
+const searchInput = $('#search');
+const searchResults = $('#search-results');
+const profileBtn = $('#profile');
+const profileMenu = $('#profile-menu');
+const state = { route: 'overview', load: 0, session: null, overview: null, update: null, updateLoading: false, searchShares: null, searchSharesError: false };
+const RESOURCE_POLL_MS = 3000;
+let resourceTimer = null;
+const SEARCH_PAGES = [
+  { label: 'Overview', hint: 'Host load, service, shares and activity', icon: 'overview', kind: 'Page', route: 'overview' },
+  { label: 'Shares', hint: 'Folders shared on the network', icon: 'folder', kind: 'Page', route: 'shares' },
+  { label: 'Users', hint: 'Samba accounts and access', icon: 'users', kind: 'Page', route: 'users' },
+  { label: 'Activity', hint: 'Connections, open files and locks', icon: 'activity', kind: 'Page', route: 'activity' },
+  { label: 'Monitor', hint: 'Live CPU, memory, temperatures and processes', icon: 'cpu', kind: 'Page', route: 'monitor' },
+  { label: 'Settings', hint: 'Service, config, updates and backups', icon: 'settings', kind: 'Page', route: 'settings' }
+];
+const SEARCH_ACTIONS = [
+  { label: 'New share', hint: 'Add a shared folder', icon: 'plus', kind: 'Action', run: () => openShareForm(null) },
+  { label: 'Test config', hint: 'Run testparm on the current file', icon: 'shield', kind: 'Action', run: () => testConfig() },
+  { label: 'Reload config', hint: 'Apply smb.conf without dropping sessions', icon: 'refresh', kind: 'Action', run: () => reloadService() },
+  { label: 'Refresh', hint: 'Reload the current page', icon: 'refresh', kind: 'Action', run: () => renderRoute() }
+];
+let searchItems = [];
+let searchActive = -1;
+let searchSharesLoading = false;
 const SVGNS = 'http://www.w3.org/2000/svg';
 const REPO_URL = 'https://github.com/d3uceY/Sambista';
 const RELEASES_URL = REPO_URL + '/releases';
@@ -36,13 +60,6 @@ function appendChild(node, kid) {
   node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
 }
 
-function svgEl(tag, attrs, text) {
-  const node = document.createElementNS(SVGNS, tag);
-  Object.keys(attrs || {}).forEach((k) => node.setAttribute(k, attrs[k]));
-  if (text != null) node.textContent = text;
-  return node;
-}
-
 function icon(name, cls) {
   const svg = document.createElementNS(SVGNS, 'svg');
   svg.setAttribute('class', 'icon' + (cls ? ' ' + cls : ''));
@@ -52,6 +69,19 @@ function icon(name, cls) {
   use.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#i-' + name);
   svg.append(use);
   return svg;
+}
+
+function distroMark(host) {
+  const slug = String(host && host.distro_logo ? host.distro_logo : 'linux').replace(/[^a-z0-9-]/g, '') || 'linux';
+  const img = el('img', {
+    class: 'distro-mark', src: '/distros/' + slug + '.svg', alt: '', width: '24', height: '24'
+  });
+  img.addEventListener('error', () => {
+    if (img.dataset.fallback === '1') return;
+    img.dataset.fallback = '1';
+    img.src = '/distros/linux.svg';
+  });
+  return img;
 }
 
 function btn(label, opts) {
@@ -90,7 +120,7 @@ function page(title, meta) {
   return el('div', { class: 'view-head' },
     el('div', {},
       el('h1', { text: title }),
-      meta ? el('p', { class: 'view-meta', text: meta }) : null
+      meta ? el('p', { class: 'view-meta' }, meta) : null
     ),
     el('div', { class: 'view-actions' }, actions)
   );
@@ -98,16 +128,24 @@ function page(title, meta) {
 
 function panel(title, body, opts) {
   const o = opts || {};
-  const kids = [];
+  const wrap = el('section', { class: 'panel-wrap' + (o.className ? ' ' + o.className : '') });
   if (title) {
-    kids.push(el('div', { class: 'panel-head' },
+    wrap.append(el('div', { class: 'section-head' },
       el('h2', { text: title }),
       o.action || (o.sub ? el('span', { class: 'sub', text: o.sub }) : null)
     ));
   }
-  if (o.flush) kids.push(body);
-  else kids.push(el('div', { class: 'panel-body' }, body));
-  return el('section', { class: 'panel' + (o.className ? ' ' + o.className : '') }, kids);
+  const card = el('div', { class: 'panel' });
+  if (body && body.tagName === 'TABLE') {
+    card.append(el('div', {
+      class: 'table-scroll', tabindex: '0', role: 'region',
+      'aria-label': o.scrollLabel || ((title ? title : 'Table') + ', scroll sideways for more columns')
+    }, body));
+  }
+  else if (o.flush) card.append(body);
+  else card.append(el('div', { class: 'panel-body' }, body));
+  wrap.append(card);
+  return wrap;
 }
 
 function fact(label, value, opts) {
@@ -155,14 +193,9 @@ function notice(text, bad) {
 }
 
 function emptyState(iconName, title, text, actionLabel, action) {
-  const kids = [icon(iconName), el('h3', { text: title }), el('p', { text })];
+  const kids = [el('span', { class: 'empty-icon' }, icon(iconName)), el('h3', { text: title }), el('p', { text })];
   if (actionLabel && action) kids.push(btn(actionLabel, { onClick: action }));
   return el('div', { class: 'empty' }, kids);
-}
-
-function shortHost(name) {
-  if (!name) return 'server';
-  return name.length > 20 ? name.slice(0, 19) + '…' : name;
 }
 
 function fmtDate(value) {
@@ -189,8 +222,221 @@ function timeAgo(value) {
   return Math.round(s / 86400) + 'd ago';
 }
 
+function closeSearch() {
+  if (!searchResults) return;
+  searchResults.hidden = true;
+  searchInput.setAttribute('aria-expanded', 'false');
+  searchInput.removeAttribute('aria-activedescendant');
+  searchItems = [];
+  searchActive = -1;
+}
+
+function closeProfile(restoreFocus) {
+  if (!profileMenu) return;
+  const wasOpen = !profileMenu.hidden;
+  const hadFocus = profileMenu.contains(document.activeElement);
+  profileMenu.hidden = true;
+  profileBtn.setAttribute('aria-expanded', 'false');
+  if (wasOpen && (restoreFocus || hadFocus)) profileBtn.focus();
+}
+
+function setSearchActive(index) {
+  const options = searchResults.querySelectorAll('.search-option');
+  if (!searchItems.length) {
+    searchActive = -1;
+    options.forEach((node) => node.setAttribute('aria-selected', 'false'));
+    searchInput.removeAttribute('aria-activedescendant');
+    return;
+  }
+  searchActive = (index + searchItems.length) % searchItems.length;
+  options.forEach((node, i) => node.setAttribute('aria-selected', i === searchActive ? 'true' : 'false'));
+  const active = options[searchActive];
+  if (active) {
+    searchInput.setAttribute('aria-activedescendant', active.id);
+    if (active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function searchGroups(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return [];
+  const matches = (item) => (item.label + ' ' + item.hint + ' ' + item.kind).toLowerCase().indexOf(q) >= 0;
+  const groups = [];
+  const pages = SEARCH_PAGES.filter(matches);
+  if (pages.length) groups.push({ label: 'Pages', items: pages });
+  const actions = SEARCH_ACTIONS.filter(matches);
+  if (actions.length) groups.push({ label: 'Actions', items: actions });
+  const shares = (state.searchShares || []).filter((s) => matches({ label: s.name, hint: s.path || '', kind: 'Share' }))
+    .slice(0, 6)
+    .map((s) => ({ label: s.name, hint: s.path || 'Shared folder', icon: 'folder', kind: 'Share', route: 'shares' }));
+  if (shares.length) groups.push({ label: 'Shares', items: shares });
+  return groups;
+}
+
+function loadSearchShares() {
+  if (state.searchShares !== null || searchSharesLoading) return;
+  searchSharesLoading = true;
+  api('/api/shares').then((res) => {
+    state.searchShares = res.shares || [];
+    state.searchSharesError = false;
+  }).catch(() => {
+    state.searchShares = null;
+    state.searchSharesError = true;
+  }).finally(() => {
+    searchSharesLoading = false;
+    if (!app.hidden && searchInput.value.trim()) renderSearch();
+  });
+}
+
+function renderSearch() {
+  const query = searchInput.value.trim();
+  if (!query) {
+    closeSearch();
+    return;
+  }
+  const groups = searchGroups(query);
+  searchItems = [];
+  const children = [];
+  groups.forEach((group) => {
+    const groupNode = el('div', { class: 'search-group', role: 'group', 'aria-label': group.label });
+    groupNode.append(el('div', { class: 'search-group-label', 'aria-hidden': 'true', text: group.label }));
+    group.items.forEach((item) => {
+      const index = searchItems.length;
+      searchItems.push(item);
+      groupNode.append(el('div', {
+        class: 'search-option', id: 'search-opt-' + index, role: 'option',
+        'aria-selected': 'false', dataset: { index: String(index) }
+      },
+        icon(item.icon),
+        el('span', { class: 'search-option-copy' },
+          el('strong', { text: item.label }),
+          el('small', { text: item.hint })
+        ),
+        el('span', { class: 'search-kind', text: item.kind })
+      ));
+    });
+    children.push(groupNode);
+  });
+  if (!searchItems.length) children.push(el('div', { class: 'search-empty', text: state.searchSharesError ? 'Share search unavailable' : 'No matches' }));
+  else if (state.searchSharesError) children.push(el('div', { class: 'search-empty', text: 'Share search unavailable' }));
+  searchResults.replaceChildren(...children);
+  searchResults.hidden = false;
+  searchInput.setAttribute('aria-expanded', 'true');
+  if (searchItems.length) setSearchActive(0);
+  else searchInput.removeAttribute('aria-activedescendant');
+}
+
+function runSearchItem(item) {
+  if (!item) return;
+  searchInput.value = '';
+  closeSearch();
+  searchInput.blur();
+  if (item.run) { item.run(); return; }
+  if (item.route) {
+    const hash = '#/' + item.route;
+    if (location.hash === hash) renderRoute();
+    else location.hash = hash;
+  }
+}
+
+function syncProfile() {
+  const ov = state.overview;
+  const host = $('#profile-host');
+  const addr = $('#profile-addr');
+  const demo = $('#profile-demo');
+  if (host) host.textContent = (ov && ov.host && ov.host.name) || 'Sambista';
+  const role = $('#profile-role');
+  const demoMode = !!(state.session && state.session.demo);
+  if (role) role.textContent = demoMode ? 'Demo mode' : 'Sambista';
+  const fine = $('#login-fine');
+  if (fine) fine.textContent = demoMode ? 'Demo mode. Sample data, nothing is written.' : 'One admin. Any browser on the LAN.';
+  const loginNote = $('#login-note');
+  if (loginNote) loginNote.textContent = demoMode ? 'Demo mode · password is demo' : 'Admin password for this server';
+  if (addr) {
+    const bits = [];
+    if (ov && ov.host && ov.host.addresses && ov.host.addresses.length) bits.push(ov.host.addresses[0]);
+    if (ov && ov.service && ov.service.smbd) {
+      const sm = daemonState(ov.service.smbd);
+      bits.push('smbd ' + (sm.state || 'unknown'));
+    }
+    addr.textContent = bits.length ? bits.join(' · ') : 'Signed in as Admin';
+  }
+  if (demo) demo.hidden = !(state.session && state.session.demo);
+}
+
+function alertsFor(ov) {
+  const items = [];
+  const seen = new Set();
+  if (!ov) return items;
+  const add = (title, detail) => {
+    const key = detail + '|' + title;
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push({ title: title, detail: detail });
+  };
+  const smbd = daemonState(ov.service && ov.service.smbd);
+  if (!smbd.active) {
+    if (smbd.state === 'unknown') add('smbd state could not be checked', 'Service');
+    else add('smbd is ' + (smbd.state === 'inactive' ? 'stopped' : smbd.state), 'Service');
+  }
+  const config = ov.config || {};
+  if (!config.valid) add('Samba config is invalid', 'Config');
+  (config.warnings || []).forEach((warning) => add(warning, 'Config warning'));
+  (ov.notices || []).forEach((text) => add(text, 'Notice'));
+  if (state.update && state.update.available) {
+    add('Sambista ' + state.update.latest + ' is available', 'Update');
+  }
+  return items;
+}
+
+function syncAlerts() {
+  const bell = $('#bell');
+  const dot = $('#alert-dot');
+  if (!bell || !dot) return;
+  const count = alertsFor(state.overview).length;
+  dot.hidden = count === 0;
+  bell.setAttribute('aria-label', count ? 'Alerts, ' + count + ' to review' : 'Alerts');
+  bell.title = count ? plural(count, 'alert') : 'Alerts';
+}
+
+async function showAlerts() {
+  if (!state.overview) {
+    try {
+      state.overview = await api('/api/overview');
+      setStatus(state.overview);
+    } catch (e) {
+      toast(e.message, true);
+      return;
+    }
+  }
+  const items = alertsFor(state.overview);
+  const demoMode = !!(state.session && state.session.demo);
+  const updateUnknown = !demoMode && (!state.update || state.updateLoading);
+  const updateError = !demoMode && !!(state.update && state.update.error);
+  const body = el('div', {});
+  if (items.length) {
+    body.append(el('ul', { class: 'alert-list' }, items.map((item) => el('li', {},
+      icon('alert'),
+      el('div', {}, el('span', { text: item.title }), item.detail ? el('small', { text: item.detail }) : null)
+    ))));
+  } else if (updateUnknown) {
+    body.append(el('p', { class: 'panel-note', text: 'Service and config look healthy. Update status is still being checked.' }));
+  } else if (updateError) {
+    body.append(el('p', { class: 'panel-note', text: 'Service and config look healthy. Update status could not be checked.' }));
+  } else {
+    body.append(el('p', { class: 'panel-note', text: 'Service and config look healthy.' }));
+  }
+  if (items.length && updateUnknown) body.append(el('p', { class: 'update-status', text: 'Update status is still being checked.' }));
+  if (items.length && updateError) body.append(el('p', { class: 'update-status', text: 'Update status could not be checked.' }));
+  const subtitle = !items.length ? 'Nothing needs attention' : (items.length === 1 ? '1 item needs attention' : items.length + ' items need attention');
+  openInfo('Alerts', subtitle, body);
+}
+
 function syncRail() {
-  rail.inert = mobileNav.matches && !app.classList.contains('nav-open');
+  const open = app.classList.contains('nav-open');
+  rail.inert = mobileNav.matches && !open;
+  const main = $('.main');
+  if (main) main.inert = mobileNav.matches && open;
 }
 
 function closeNav() {
@@ -217,6 +463,7 @@ function setVersion(version) {
   version = String(version).replace(/^v/, '');
   const versionEl = $('#version');
   const loginEl = $('#login-version');
+  versionEl.hidden = false;
   versionEl.textContent = 'v' + version;
   versionEl.title = 'Sambista v' + version + ' on GitHub';
   loginEl.textContent = 'Sambista ' + version;
@@ -251,6 +498,7 @@ async function loadUpdate(force) {
     state.updateLoading = false;
   }
   syncUpdateChrome();
+  syncAlerts();
   if (modal.open) return;
   if (state.route === 'settings') {
     renderRoute();
@@ -435,12 +683,18 @@ async function waitForVersion(version) {
 function showLogin() {
   if (modal.open) closeModal();
   closeNav();
+  closeSearch();
+  closeProfile();
+  stopResourcePolling();
   state.update = null;
   state.updateLoading = false;
+  state.searchShares = null;
+  state.searchSharesError = false;
   syncUpdateChrome();
   document.title = 'Sambista';
   app.hidden = true;
   login.hidden = false;
+  syncProfile();
   $('#login-error').hidden = true;
   setTimeout(() => $('#password').focus(), 0);
 }
@@ -475,18 +729,16 @@ async function api(path, opts) {
 
 function setStatus(ov) {
   if (!ov || !ov.service) return;
-  const smbd = ov.service.smbd || {};
-  const active = !!smbd.active;
-  const cls = 'status-dot ' + (active ? 'ok' : 'bad');
-  $('#status-dot').className = cls;
-  const addr = ov.host && ov.host.addresses && ov.host.addresses[0] ? ' · ' + ov.host.addresses[0] : '';
-  $('#status-text').textContent = 'smbd ' + (smbd.state || 'unknown') + addr;
+  syncProfile();
+  syncAlerts();
 }
 
 function daemonState(d) {
   const value = d || {};
+  const raw = String(value.state || '').toLowerCase();
+  const known = ['active', 'inactive', 'failed', 'activating', 'deactivating', 'reloading', 'unknown'];
   return {
-    state: value.state || 'unknown',
+    state: known.indexOf(raw) >= 0 ? raw : 'unknown',
     active: !!value.active,
     enabled: !!value.enabled
   };
@@ -498,35 +750,30 @@ function bootLabel(smbd, nmbd) {
   return 'disabled';
 }
 
-function daemonRow(name, d) {
-  return el('div', { class: 'daemon-row' },
-    el('span', { class: 'daemon-name', text: name }),
-    el('span', { class: 'daemon-state' },
-      el('span', { class: 'status-dot ' + (d.active ? 'ok' : 'bad') }),
-      el('span', { text: d.state }),
-      el('span', { class: 'muted small', text: d.enabled ? '· boot' : '· no boot' })
-    )
-  );
-}
-
 function currentRoute() {
   const raw = (location.hash || '#/overview').replace(/^#\/?/, '');
-  return ['overview', 'shares', 'users', 'activity', 'settings'].indexOf(raw) >= 0 ? raw : 'overview';
+  return ['overview', 'shares', 'users', 'activity', 'monitor', 'settings'].indexOf(raw) >= 0 ? raw : 'overview';
 }
 
 function renderRoute() {
   state.route = currentRoute();
-  const titles = { overview: 'Overview', shares: 'Shares', users: 'Users', activity: 'Activity', settings: 'Settings' };
+  const titles = { overview: 'Overview', shares: 'Shares', users: 'Users', activity: 'Activity', monitor: 'Monitor', settings: 'Settings' };
   document.title = titles[state.route] + ' · Sambista';
-  document.querySelectorAll('.nav a').forEach((a) => {
+  document.querySelectorAll('.nav a[data-route]').forEach((a) => {
     if (a.dataset.route === state.route) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
   closeNav();
+  closeSearch();
+  closeProfile();
+  stopResourcePolling();
+  searchInput.value = '';
+  state.searchShares = null;
+  state.searchSharesError = false;
   const load = ++state.load;
   const render = {
     overview: viewOverview, shares: viewShares, users: viewUsers,
-    activity: viewActivity, settings: viewSettings
+    activity: viewActivity, monitor: viewMonitor, settings: viewSettings
   }[state.route];
   render(load);
   view.focus({ preventScroll: true });
@@ -545,138 +792,449 @@ async function boot() {
 }
 
 /* Overview */
-function seal(ov) {
-  const active = !!daemonState(ov.service.smbd).active;
-  const valid = !!ov.config.valid;
-  const cls = !active ? 'seal idle' : (!valid ? 'seal warn' : 'seal');
-  const word = !active ? 'IDLE' : (!valid ? 'CHECK' : 'SERVING');
-  const svg = svgEl('svg', {
-    viewBox: '0 0 220 220', class: cls, role: 'img',
-    'aria-label': 'Service ' + word.toLowerCase()
-  });
-  const defs = svgEl('defs');
-  defs.append(svgEl('path', {
-    id: 'seal-arc', fill: 'none',
-    d: 'M110,110 m-82,0 a82,82 0 1,1 164,0 a82,82 0 1,1 -164,0'
-  }));
-  svg.append(defs);
-  [100, 91].forEach((r) => {
-    svg.append(svgEl('circle', { cx: 110, cy: 110, r, class: 'line', 'stroke-width': r === 100 ? 1.6 : 1 }));
-  });
-  const ring = svgEl('text', { class: 'ring' });
-  const tp = svgEl('textPath', {
-    href: '#seal-arc', startOffset: '0', textLength: '514', lengthAdjust: 'spacing'
-  }, 'SAMBISTA · FILE STATION · EST. 2026 · SAMBISTA · FILE STATION · EST. 2026 ·');
-  ring.append(tp);
-  svg.append(ring);
-  svg.append(svgEl('text', { x: 110, y: 106, class: 'word', 'text-anchor': 'middle' }, word));
-  svg.append(svgEl('text', { x: 110, y: 126, class: 'meta', 'text-anchor': 'middle' }, shortHost(ov.host.name)));
-  svg.append(svgEl('text', { x: 110, y: 139, class: 'meta', 'text-anchor': 'middle' }, 'SMBD · ' + (ov.host.samba || '—')));
-  return svg;
+function fmtCount(value) {
+  const n = Number(value) || 0;
+  if (n >= 1000) {
+    const k = Math.round(n / 100) / 10;
+    return (Number.isInteger(k) ? String(k) : k.toFixed(1)) + 'k';
+  }
+  return String(n);
 }
 
-function serverPanel(ov) {
-  const cfg = el('span', {}, el('span', { text: ov.config.path }), ' ',
-    ov.config.valid ? tag('valid', 'ok') : tag('invalid', 'bad'));
-  return el('section', { class: 'panel server-panel' },
-    el('div', { class: 'server-seal' }, seal(ov)),
-    el('div', { class: 'server-info' },
-      el('div', { class: 'server-title' },
-        el('h2', { text: ov.host.name || 'Server' }),
-        tag(daemonState(ov.service.smbd).active ? 'smbd active' : 'smbd ' + daemonState(ov.service.smbd).state, daemonState(ov.service.smbd).active ? 'ok' : 'bad')
-      ),
-      el('dl', { class: 'facts' },
-        fact('Address', ov.host.addresses && ov.host.addresses.length ? ov.host.addresses.join(', ') : 'No LAN address', { mono: true }),
-        fact('Samba', ov.host.samba || 'Not found', { mono: true }),
-        fact('Config', cfg, { wide: true }),
-        fact('OS', ov.host.os || 'Linux', { wide: true })
-      )
+function axisScale(value) {
+  const v = Math.max(0, Number(value) || 0);
+  const raw = Math.max(1, Math.ceil(v / 4));
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = Math.ceil(raw / pow) * pow;
+  return { max: step * 4, step: step };
+}
+
+function upperFirst(value) {
+  const text = value == null ? '' : String(value);
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Unknown';
+}
+
+function overviewFacts(ov) {
+  const addresses = (ov.host && ov.host.addresses) || [];
+  const config = ov.config || {};
+  return el('div', { class: 'overview-factcard' },
+    el('dl', { class: 'overview-facts' },
+      fact('Host', (ov.host && ov.host.name) || 'Server'),
+      fact('Address', addresses.length ? addresses.join(', ') : 'No LAN address'),
+      fact('Samba', (ov.host && ov.host.samba) || 'Not found'),
+      fact('Config', el('span', {},
+        el('span', { text: config.path || '—' }), ' ',
+        config.valid ? tag('valid', 'ok') : tag('invalid', 'bad')
+      ))
+    ),
+    el('p', { class: 'overview-checked', title: fmtDate(ov.checked_at), text: 'Checked ' + fmtDate(ov.checked_at) })
+  );
+}
+
+function overviewTitle(ov) {
+  return el('details', { class: 'page-details' },
+    el('summary', { class: 'page-title' }, el('h1', {}, 'Overview for today', icon('chevron-down'))),
+    overviewFacts(ov)
+  );
+}
+
+function statCard(card) {
+  return el('a', {
+    class: 'stat-card', href: card.href,
+    'aria-label': card.label + ': ' + card.value + '. ' + card.pill + ', ' + card.note
+  },
+    el('div', { class: 'stat-top' },
+      el('span', { class: 'stat-label', text: card.label }),
+      icon(card.icon)
+    ),
+    el('div', { class: 'stat-value', text: String(card.value) }),
+    el('div', { class: 'stat-foot' },
+      el('span', { class: 'stat-pill' + (card.tone ? ' ' + card.tone : ''), text: card.pill }),
+      el('span', { class: 'stat-note', text: card.note })
     )
   );
 }
 
-function servicePanel(ov) {
-  const smbd = daemonState(ov.service.smbd);
-  const nmbd = daemonState(ov.service.nmbd);
+function sourceAvailable(ov, key) {
+  if (!ov || !ov.sources) return true;
+  return ov.sources[key] !== false;
+}
+
+function overviewStats(ov, users) {
+  const root = !!(ov.host && ov.host.root);
+  const sharesAvailable = sourceAvailable(ov, 'shares');
+  const usersAvailable = sourceAvailable(ov, 'users');
+  const activityAvailable = sourceAvailable(ov, 'activity');
+  const shares = sharesAvailable ? (ov.shares || []) : [];
+  const writable = shares.filter((s) => !s.read_only).length;
+  const readOnly = shares.length - writable;
+  const smbd = daemonState(ov.service && ov.service.smbd);
+  const nmbd = daemonState(ov.service && ov.service.nmbd);
   const boot = bootLabel(smbd, nmbd);
-  const body = el('div', {},
-    el('div', { class: 'daemon-list' }, daemonRow('smbd', smbd), daemonRow('nmbd', nmbd)),
-    el('p', { class: 'service-sub', text: 'Samba ' + (ov.host.samba || 'not found') + ' · boot ' + boot }),
-    ov.config.warnings && ov.config.warnings.length
-      ? el('p', { class: 'panel-note' }, icon('alert'), ' ' + plural(ov.config.warnings.length, 'config warning') + ' · ',
-          el('a', { href: '#/settings', text: 'Review' }))
-      : null,
-    el('div', { class: 'service-actions' },
-      btn('Reload config', { onClick: reloadService, icon: 'refresh' }),
-      btn('Restart Samba', { onClick: confirmRestart, icon: 'power' }),
-      btn(boot === 'enabled' ? 'Disable at boot' : 'Enable at boot', { onClick: () => setBoot(boot !== 'enabled'), icon: 'power' }),
-      el('a', { class: 'btn btn-quiet', href: '#/settings' }, icon('settings'), el('span', { text: 'Settings' }))
-    )
+  const valid = !!(ov.config && ov.config.valid);
+  const warnings = (ov.config && ov.config.warnings) || [];
+  const configNote = warnings.length ? plural(warnings.length, 'warning') : (valid ? 'config valid' : 'config invalid');
+  const totalUsers = Number(ov.counts.users) || 0;
+  const disabledUsers = usersAvailable && Array.isArray(users) ? users.filter((u) => u.disabled).length : null;
+  const activeUsers = disabledUsers == null ? null : totalUsers - disabledUsers;
+
+  let usersCard;
+  if (!usersAvailable) {
+    usersCard = { label: 'Active users', value: '—', icon: 'users', href: '#/users', pill: 'Unavailable', tone: 'neutral', note: root ? 'Check users' : 'Needs root' };
+  } else if (activeUsers != null && users && users.length === totalUsers) {
+    if (totalUsers === 0) {
+      usersCard = { label: 'Active users', value: 0, icon: 'users', href: '#/users', pill: 'no accounts', tone: 'neutral', note: 'Add a user' };
+    } else if (activeUsers === 0) {
+      usersCard = { label: 'Active users', value: 0, icon: 'users', href: '#/users', pill: 'none active', tone: 'bad', note: totalUsers + ' disabled' };
+    } else {
+      usersCard = { label: 'Active users', value: activeUsers, icon: 'users', href: '#/users', pill: 'active', note: disabledUsers ? disabledUsers + ' disabled' : 'all enabled' };
+    }
+  } else {
+    usersCard = { label: 'Samba users', value: totalUsers, icon: 'users', href: '#/users', pill: totalUsers + ' total', tone: 'neutral', note: 'Samba accounts' };
+  }
+
+  let shareCard;
+  if (!sharesAvailable) {
+    shareCard = { label: 'Total shares', value: '—', icon: 'folder', href: '#/shares', pill: 'Unavailable', tone: 'neutral', note: 'Check config' };
+  } else {
+    shareCard = {
+      label: 'Total shares', value: shares.length, icon: 'folder', href: '#/shares',
+      pill: writable + ' writable', tone: shares.length ? '' : 'neutral',
+      note: readOnly ? readOnly + ' read only' : (shares.length ? 'all writable' : 'Add a share')
+    };
+  }
+
+  const sessions = Number(ov.counts.sessions) || 0;
+  const openFiles = Number(ov.counts.open_files) || 0;
+  const locks = Number(ov.counts.locks) || 0;
+  let connectionCard;
+  if (!activityAvailable) {
+    connectionCard = { label: 'Connections', value: '—', icon: 'activity', href: '#/activity', pill: 'Unavailable', tone: 'neutral', note: root ? 'Check activity' : 'Needs root' };
+  } else {
+    connectionCard = {
+      label: 'Connections', value: sessions, icon: 'activity', href: '#/activity',
+      pill: plural(openFiles, 'open file'), tone: sessions ? '' : 'neutral',
+      note: locks ? plural(locks, 'lock') : 'no locks'
+    };
+  }
+
+  let servicePill;
+  let serviceTone = '';
+  const serviceNote = configNote;
+  if (smbd.active) {
+    if (!valid) {
+      servicePill = 'config invalid';
+      serviceTone = 'warn';
+    } else {
+      servicePill = 'boot ' + boot;
+      serviceTone = boot === 'enabled' ? '' : 'warn';
+    }
+  } else if (smbd.state === 'unknown') {
+    servicePill = 'could not check';
+    serviceTone = 'warn';
+  } else {
+    servicePill = 'smbd ' + (smbd.state === 'inactive' ? 'stopped' : smbd.state);
+    serviceTone = 'bad';
+  }
+
+  let serviceValue = 'Unknown';
+  if (smbd.active) serviceValue = 'Running';
+  else if (smbd.state === 'inactive') serviceValue = 'Stopped';
+  else if (smbd.state === 'failed') serviceValue = 'Failed';
+  else if (smbd.state === 'activating' || smbd.state === 'reloading') serviceValue = 'Starting';
+  else if (smbd.state === 'deactivating') serviceValue = 'Stopping';
+
+  const serviceCard = {
+    label: 'Service', value: serviceValue,
+    icon: 'shield', href: '#/settings', pill: servicePill, tone: serviceTone, note: serviceNote
+  };
+
+  return el('div', { class: 'stats-grid' },
+    statCard(shareCard), statCard(usersCard), statCard(connectionCard), statCard(serviceCard)
   );
-  return panel('Service', body, { className: 'service-panel' });
 }
 
-function sharesPanel(ov) {
+function loadCell(label) {
+  const value = el('span', { class: 'load-value', text: '—' });
+  const note = el('span', { class: 'load-note', text: '' });
+  return {
+    root: el('div', { class: 'load-cell' },
+      el('span', { class: 'load-label', text: label }), value, note
+    ),
+    value, note
+  };
+}
+
+function overviewLoadPanel() {
+  const cpu = loadCell('CPU');
+  const memory = loadCell('Memory');
+  const load = loadCell('Load average');
+  const temperature = loadCell('Temperature');
+  const root = panel('Host load',
+    el('div', { class: 'load-grid' }, cpu.root, memory.root, load.root, temperature.root),
+    { className: 'host-load', sub: '—' }
+  );
+  return { root, cpu, memory, load, temperature, sub: root.querySelector('.section-head .sub') };
+}
+
+function updateOverviewLoad(refs, data) {
+  const demo = !!(state.session && state.session.demo);
+  if (!data || !data.ready) {
+    [refs.cpu, refs.memory, refs.load, refs.temperature].forEach((cell) => {
+      cell.value.textContent = '—';
+      cell.note.textContent = '';
+    });
+    refs.sub.textContent = data && data.notice ? 'Unavailable' : (demo ? 'Demo data' : 'Collecting…');
+    return;
+  }
+  const total = Number(data.memory_total_bytes) || 0;
+  const used = Number(data.memory_used_bytes) || 0;
+  const memPct = total ? Math.round((used / total) * 100) : 0;
+  const hottest = hottestTemperature(data);
+  refs.cpu.value.textContent = fmtPercent(data.cpu_percent);
+  refs.cpu.note.textContent = cpuTopologyText(data);
+  refs.memory.value.textContent = fmtBytes(used);
+  refs.memory.note.textContent = memPct + '% of ' + fmtBytes(total);
+  refs.load.value.textContent = (Number(data.load1) || 0).toFixed(2);
+  refs.load.note.textContent = '5m ' + (Number(data.load5) || 0).toFixed(2) + ' · 15m ' + (Number(data.load15) || 0).toFixed(2);
+  refs.temperature.value.textContent = hottest ? fmtTemp(hottest.celsius) : '—';
+  refs.temperature.note.textContent = hottest ? [hottest.device, hottest.name].filter(Boolean).join(' ') : 'No sensors';
+  refs.sub.textContent = (demo ? 'Demo data · ' : '') + 'Updated ' + fmtTime(data.sampled_at);
+}
+
+function startOverviewResourcePolling(refs, load) {
+  stopResourcePolling();
+  let busy = false;
+  async function refresh() {
+    if (busy || document.hidden || state.route !== 'overview' || state.load !== load) return;
+    busy = true;
+    try {
+      const data = await api('/api/resources?summary=1');
+      if (state.route !== 'overview' || state.load !== load) return;
+      updateOverviewLoad(refs, data);
+    } catch (e) {
+      if (e.message === 'Sign in required') return;
+      if (state.route === 'overview' && state.load === load) refs.sub.textContent = 'Unavailable';
+    } finally {
+      busy = false;
+    }
+  }
+  refresh();
+  resourceTimer = setInterval(refresh, RESOURCE_POLL_MS);
+}
+
+function activityChart(ov) {
+  const rows = [];
+  if (sourceAvailable(ov, 'activity')) {
+    rows.push(
+      { key: 'open-files', label: 'Open files', value: Number(ov.counts.open_files) || 0, solid: false },
+      { key: 'locks', label: 'Locks', value: Number(ov.counts.locks) || 0, solid: true },
+      { key: 'connections', label: 'Connections', value: Number(ov.counts.sessions) || 0, solid: false }
+    );
+  }
+  if (sourceAvailable(ov, 'shares')) {
+    rows.push({ key: 'shares', label: 'Shares', value: Number(ov.counts.shares) || 0, solid: false });
+  }
+  if (!rows.length) return null;
+  rows.sort((a, b) => b.value - a.value);
+
+  const scale = axisScale(rows.reduce((m, row) => Math.max(m, row.value), 0));
+  const label = 'Server totals. ' + rows.map((row) => row.value + ' ' + row.label.toLowerCase()).join(', ') + '.';
+  const chart = el('div', { class: 'chart', role: 'img', 'aria-label': label });
+
+  rows.forEach((row) => {
+    const pct = scale.max ? Math.min(100, (row.value / scale.max) * 100) : 0;
+    const valueText = fmtCount(row.value);
+    const track = el('span', { class: 'chart-track' });
+    for (let i = 1; i <= 4; i++) track.append(el('span', { class: 'chart-guide g' + i, 'aria-hidden': 'true' }));
+    if (row.value > 0) {
+      const bar = el('span', { class: 'chart-bar ' + (row.solid ? 'solid' : 'soft') });
+      bar.style.width = pct + '%';
+      const needed = ((valueText.length * 6.4 + 18) / 180) * 100;
+      if (pct >= needed) {
+        bar.append(el('span', { class: 'chart-value', text: valueText }));
+      } else {
+        const outside = el('span', { class: 'chart-value out', text: valueText });
+        outside.style.left = 'calc(' + pct + '% + 8px)';
+        track.append(outside);
+      }
+      track.prepend(bar);
+    } else {
+      const outside = el('span', { class: 'chart-value out', text: valueText });
+      outside.style.left = '8px';
+      track.append(outside);
+    }
+    chart.append(el('span', { class: 'chart-label', text: row.label }), track);
+  });
+
+  const ticks = el('div', { class: 'chart-ticks' });
+  for (let i = 0; i < 5; i++) ticks.append(el('span', { text: fmtCount(scale.step * i) }));
+  chart.append(el('span', { 'aria-hidden': 'true' }), ticks);
+  return chart;
+}
+
+function visibleSessionShares(session) {
+  return (session.shares || []).filter((name) => name && !/^(ipc\$|print\$|printers)$/i.test(name));
+}
+
+function shareLookup(ov) {
+  const lookup = new Map();
+  (ov.shares || []).forEach((share) => lookup.set(String(share.name).toLowerCase(), share.name));
+  return lookup;
+}
+
+function configuredSessionShares(session, lookup) {
+  const seen = new Set();
+  const names = [];
+  visibleSessionShares(session).forEach((name) => {
+    const key = String(name).toLowerCase();
+    if (!lookup.has(key) || seen.has(key)) return;
+    seen.add(key);
+    names.push(lookup.get(key));
+  });
+  return names;
+}
+
+function connectionCounts(ov, lookup) {
+  const counts = new Map();
+  ((ov.activity && ov.activity.sessions) || []).forEach((session) => {
+    configuredSessionShares(session, lookup).forEach((name) => {
+      const key = name.toLowerCase();
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+  });
+  return counts;
+}
+
+function accessPill(share) {
+  if (share.read_only) return el('span', { class: 'pill accent', text: 'Read only' });
+  if (share.guest_ok) return el('span', { class: 'pill dark', text: 'Guest' });
+  if (share.write_list) return el('span', { class: 'pill positive', text: 'Write list' });
+  return el('span', { class: 'pill positive', text: 'Writable' });
+}
+
+function topSharesPanel(ov) {
+  const title = 'Top shares';
+  if (!sourceAvailable(ov, 'shares')) {
+    return panel(title, emptyState('folder', 'Shares unavailable', 'The Samba config could not be read.', null, null), {
+      flush: true, className: 'insight-panel ranked-panel'
+    });
+  }
+  if (!sourceAvailable(ov, 'activity')) {
+    const root = !!(ov.host && ov.host.root);
+    return panel(title, emptyState('activity', 'Connection counts unavailable', root ? 'Check the Samba service, then reload.' : 'Start Sambista as root to read connections.', null, null), {
+      flush: true, className: 'insight-panel ranked-panel'
+    });
+  }
   const shares = ov.shares || [];
   if (!shares.length) {
-    return panel('Shares', emptyState('folder', 'No shares yet', 'Add a folder to the network.', 'New share', () => openShareForm(null)), { flush: true, className: 'shares-panel' });
+    return panel(title, emptyState('folder', 'No shares yet', 'Add a folder to the network.', 'New share', () => openShareForm(null)), {
+      flush: true, className: 'insight-panel ranked-panel'
+    });
   }
-  const rows = shares.slice(0, 5).map((s) => el('tr', {},
-    td(el('div', { class: 'cell-name' }, icon('folder'), el('span', { text: s.name }))),
-    td(el('span', { class: 'path', text: s.path, title: s.path }), 'hide-sm'),
-    td(s.valid_users || 'All users')
-  ));
-  const table = el('table', { class: 'ledger' },
-    el('thead', {}, el('tr', {}, th('Name'), th('Path', 'hide-sm'), th('Access'))),
-    el('tbody', {}, rows)
-  );
-  return panel('Shares', table, {
-    flush: true, className: 'shares-panel',
-    action: el('a', { class: 'panel-link', href: '#/shares' }, 'All shares', icon('arrow-right'))
-  });
+  const lookup = shareLookup(ov);
+  const counts = connectionCounts(ov, lookup);
+  const ranked = shares.map((share, index) => ({
+    share: share, index: index, connections: counts.get(String(share.name).toLowerCase()) || 0
+  })).sort((a, b) => (b.connections - a.connections) || (a.index - b.index)).slice(0, 2);
+
+  const rows = el('div', { class: 'ranked-list' }, ranked.map((entry, index) => {
+    const sub = entry.share.comment || entry.share.path || entry.share.valid_users || 'All users';
+    return el('div', { class: 'rank-row' },
+      el('span', { class: 'rank-badge', text: String(index + 1) }),
+      el('div', { class: 'rank-main' },
+        el('span', { class: 'rank-name', text: entry.share.name }),
+        el('span', { class: 'rank-sub', title: sub, text: sub })
+      ),
+      el('div', { class: 'rank-side' },
+        el('span', { class: 'rank-value' }, String(entry.connections), el('span', { class: 'rank-unit', text: 'open' })),
+        accessPill(entry.share)
+      )
+    );
+  }));
+
+  return panel(title, el('div', { class: 'ranked-content' },
+    rows,
+    el('div', { class: 'panel-foot' }, el('a', { class: 'panel-foot-link', href: '#/shares' }, 'See all', icon('arrow-right')))
+  ), { flush: true, className: 'insight-panel ranked-panel' });
 }
 
-function connectionsPanel(ov) {
-  const sessions = (ov.activity && ov.activity.sessions) || [];
-  let body;
-  if (!sessions.length) {
-    body = emptyState('activity', 'No open connections', 'Samba reports none.', null, null);
-  } else {
-    body = el('ul', { class: 'conn' }, sessions.slice(0, 3).map((s) => el('li', {},
-      el('div', {},
-        el('div', { class: 'who', text: s.user }),
-        el('div', { class: 'machine', text: s.machine || s.host || '—' })
-      ),
-      el('div', { class: 'what', text: (s.shares && s.shares.length ? s.shares.join(', ') : '—') }),
-      el('div', { class: 'when', text: timeAgo(s.connected) })
-    )));
+function sessionSharePills(session, lookup) {
+  const names = configuredSessionShares(session, lookup);
+  if (!names.length) return '—';
+  const pills = names.slice(0, 2).map((name, index) => el('span', {
+    class: 'tag ' + (index === 0 ? 'solid' : 'dark'), title: name, text: name
+  }));
+  if (names.length > 2) {
+    pills.push(el('span', { class: 'tag soft', title: names.slice(2).join(', '), text: '+' + (names.length - 2) }));
   }
-  return panel('Connections', body, {
-    flush: true, className: 'connections-panel',
-    action: el('a', { class: 'panel-link', href: '#/activity' }, 'Activity', icon('arrow-right'))
-  });
+  return el('div', { class: 'tag-list' }, pills);
+}
+
+function connectedTime(value) {
+  const parsed = Date.parse(value || '');
+  return isNaN(parsed) ? 0 : parsed;
+}
+
+function recentPanel(ov) {
+  const all = (ov.activity && ov.activity.sessions) || [];
+  const title = 'Recent Activity';
+  if (!sourceAvailable(ov, 'activity')) {
+    const root = !!(ov.host && ov.host.root);
+    return panel(title, emptyState('activity', 'Connections unavailable', root ? 'Check the Samba service, then reload.' : 'Start Sambista as root to read connections.', null, null), {
+      flush: true, className: 'recent-panel'
+    });
+  }
+  if (!all.length) {
+    return panel(title, emptyState('activity', 'No open connections', 'Samba reports none.', null, null), {
+      flush: true, className: 'recent-panel'
+    });
+  }
+  const lookup = shareLookup(ov);
+  const sessions = all.slice().sort((a, b) => connectedTime(b.connected) - connectedTime(a.connected)).slice(0, 3);
+  const rows = sessions.map((session) => el('tr', {},
+    td(el('span', { class: 'cell-name', text: session.user || '—' })),
+    td(el('span', { text: session.machine || session.host || '—' }), 'hide-sm'),
+    td(sessionSharePills(session, lookup)),
+    td(el('time', {
+      class: 'session-when', datetime: session.connected || null,
+      title: fmtDate(session.connected), text: timeAgo(session.connected)
+    }))
+  ));
+  const table = el('table', { class: 'ledger' },
+    el('thead', {}, el('tr', {}, th('User'), th('Machine', 'hide-sm'), th('Shares'), th('Connected'))),
+    el('tbody', {}, rows)
+  );
+  return panel(title, table, { flush: true, className: 'recent-panel' });
 }
 
 async function viewOverview(load) {
+  stopResourcePolling();
   loading('Overview');
   try {
-    const ov = await api('/api/overview');
+    const results = await Promise.allSettled([api('/api/overview'), api('/api/users')]);
+    if (results[0].status === 'rejected') throw results[0].reason;
     if (load !== state.load) return;
+    const ov = results[0].value;
+    const users = results[1].status === 'fulfilled' ? (results[1].value.users || []) : null;
     state.overview = ov;
     setStatus(ov);
     done();
-    const counts = plural(ov.counts.shares, 'share') + ' · ' + plural(ov.counts.users, 'user') + ' · ' + plural(ov.counts.sessions, 'connection');
-    const head = page('Overview', counts,
-      btn('New share', { primary: true, onClick: () => openShareForm(null) }),
-      btn('Test config', { onClick: testConfig })
-    );
-    const notices = (ov.notices || []).map((n) => notice(n, false));
-    const kids = [head, ...notices];
+    const hostLoad = overviewLoadPanel();
+    const kids = [overviewTitle(ov), ...((ov.notices || []).map((n) => notice(n, false)))];
     if (state.update && state.update.available) kids.push(updateNotice(state.update));
+    const chart = activityChart(ov) || emptyState('activity', 'Totals unavailable', 'Counts could not be read. Start Sambista as root or check the service, then reload.', null, null);
     kids.push(el('div', { class: 'overview-grid' },
-      serverPanel(ov), servicePanel(ov), sharesPanel(ov), connectionsPanel(ov)
+      overviewStats(ov, users),
+      hostLoad.root,
+      el('div', { class: 'insight-grid' },
+        panel('Server totals', chart, { flush: true, className: 'insight-panel chart-panel' }),
+        topSharesPanel(ov)
+      ),
+      recentPanel(ov)
     ));
     view.replaceChildren(...kids);
+    startOverviewResourcePolling(hostLoad, load);
   } catch (e) {
     if (e.message !== 'Sign in required') errorView('Overview', e, load);
   }
@@ -694,10 +1252,10 @@ function folderText(f) {
 
 function shareOptions(s) {
   const tags = [];
-  if (s.read_only) tags.push(tag('read only'));
-  if (s.guest_ok) tags.push(tag('guest'));
-  if (s.write_list) tags.push(tag('write: ' + s.write_list));
-  if (!tags.length) tags.push(el('span', { class: 'muted small', text: 'writable' }));
+  if (s.read_only) tags.push(tag('Read only'));
+  if (s.guest_ok) tags.push(tag('Guest', 'dark'));
+  if (s.write_list) tags.push(tag('Write: ' + s.write_list, 'accent'));
+  if (!tags.length) tags.push(tag('Writable', 'ok'));
   return el('div', { class: 'tag-list' }, tags);
 }
 
@@ -705,7 +1263,7 @@ function shareRow(s) {
   return el('tr', {},
     td(el('div', {},
       el('div', { class: 'cell-name' }, icon('folder'), el('span', { text: s.name })),
-      s.comment ? el('span', { class: 'cell-sub', text: s.comment }) : null
+      s.comment ? el('span', { class: 'cell-sub', title: s.comment, text: s.comment }) : null
     )),
     td(el('span', { class: 'path', text: s.path, title: s.path }), 'hide-sm'),
     td(s.valid_users || 'All users', 'hide-sm'),
@@ -736,7 +1294,12 @@ async function viewShares(load) {
         el('tbody', {}, shares.map(shareRow))
       ), { flush: true });
     }
-    view.replaceChildren(head, body);
+    const kids = [head];
+    if (state.overview && state.overview.host && !state.overview.host.root) {
+      kids.push(notice('Read-only session. Start Sambista as root to change shares.', false));
+    }
+    kids.push(body);
+    view.replaceChildren(...kids);
   } catch (e) {
     if (e.message !== 'Sign in required') errorView('Shares', e, load);
   }
@@ -802,7 +1365,7 @@ async function viewActivity(load) {
           el('div', { text: s.machine || '—' }),
           s.host && s.host !== s.machine ? el('span', { class: 'cell-sub', text: s.host }) : null
         )),
-        td((s.shares && s.shares.length ? s.shares.join(', ') : '—'), 'hide-sm'),
+        td((visibleSessionShares(s).length ? visibleSessionShares(s).join(', ') : '—'), 'hide-sm'),
         td(s.protocol || '—', 'num hide-sm'),
         td(s.encryption || '—', 'num hide-sm'),
         td(el('span', { title: fmtDate(s.connected), text: timeAgo(s.connected) }))
@@ -816,6 +1379,166 @@ async function viewActivity(load) {
   } catch (e) {
     if (e.message !== 'Sign in required') errorView('Activity', e, load);
   }
+}
+
+/* Monitor */
+function monitorCard(label) {
+  const value = el('span', { class: 'stat-value', text: '—' });
+  const note = el('span', { class: 'stat-note', text: '' });
+  return {
+    root: el('div', { class: 'stat-card monitor-stat' },
+      el('span', { class: 'stat-label', text: label }), value, note
+    ),
+    value, note
+  };
+}
+
+function processRow(proc) {
+  const name = proc && proc.name ? proc.name : 'Process';
+  return el('tr', {},
+    td(el('span', { class: 'process-name', text: name, title: name })),
+    td(fmtPercent(proc.cpu_percent), 'num right'),
+    td(fmtBytes(proc.memory_bytes), 'num right'),
+    td(String(proc.pid), 'num right')
+  );
+}
+
+function tempItem(temp) {
+  const name = temp && temp.name ? String(temp.name) : 'Sensor';
+  const device = temp && temp.device ? String(temp.device) : '';
+  const source = temp && temp.source ? String(temp.source) : '';
+  return el('div', { class: 'temp-item', title: [source, device].filter(Boolean).join(' · ') },
+    el('div', { class: 'temp-label' },
+      el('span', { class: 'temp-name', text: name }),
+      el('span', { class: 'temp-device', text: device || source })
+    ),
+    el('span', { class: 'temp-value', text: fmtTemp(temp && temp.celsius) })
+  );
+}
+
+function buildMonitorPage(data, refresh) {
+  const host = data.host || {};
+  const uptime = el('span', { class: 'monitor-muted', text: '· up ' + fmtUptime(data.uptime_seconds) });
+  const meta = el('span', { class: 'monitor-meta' },
+    distroMark(host),
+    el('span', { class: 'monitor-os', text: host.os || 'Linux' }),
+    uptime,
+    el('span', { class: 'monitor-muted', text: '· every ' + (RESOURCE_POLL_MS / 1000) + 's' })
+  );
+  if (state.session && state.session.demo) {
+    meta.append(el('span', { class: 'monitor-muted', text: '· demo data' }));
+  }
+  const head = page('Resource monitor', meta, btn('Refresh', { icon: 'refresh', onClick: refresh }));
+  const cpu = monitorCard('CPU');
+  const memory = monitorCard('Memory');
+  const load = monitorCard('Load average');
+  const temperature = monitorCard('Temperature');
+  const stats = el('div', { class: 'stats-grid monitor-stats' }, cpu.root, memory.root, load.root, temperature.root);
+  const tempGrid = el('div', { class: 'temp-grid' });
+  const tempPanel = panel('Temperatures', tempGrid, { className: 'monitor-temps', sub: '—' });
+  const tempSub = tempPanel.querySelector('.section-head .sub');
+  const tbody = el('tbody');
+  const table = el('table', { class: 'ledger monitor-ledger' },
+    el('thead', {}, el('tr', {}, th('Process'), th('CPU', 'right'), th('Memory', 'right'), th('PID', 'right'))),
+    tbody
+  );
+  const processPanel = panel('Processes', table, {
+    flush: true, className: 'monitor-processes', sub: '—',
+    scrollLabel: 'Processes, scroll for more rows'
+  });
+  const sub = processPanel.querySelector('.section-head .sub');
+  const scroller = processPanel.querySelector('.table-scroll');
+  return {
+    head,
+    body: el('div', { class: 'overview-grid monitor-grid' }, stats, tempPanel, processPanel),
+    cards: { cpu, memory, load, temperature },
+    tempGrid, tempSub, tbody, sub, scroller, uptime
+  };
+}
+
+function updateMonitorPage(refs, data) {
+  const total = Number(data.memory_total_bytes) || 0;
+  const used = Number(data.memory_used_bytes) || 0;
+  const memPct = total ? Math.round((used / total) * 100) : 0;
+  const procs = data.processes || [];
+  refs.cards.cpu.value.textContent = fmtPercent(data.cpu_percent);
+  refs.cards.cpu.note.textContent = cpuTopologyText(data);
+  refs.cards.memory.value.textContent = fmtBytes(used);
+  refs.cards.memory.note.textContent = memPct + '% of ' + fmtBytes(total);
+  refs.cards.load.value.textContent = (Number(data.load1) || 0).toFixed(2);
+  refs.cards.load.note.textContent = '5m ' + (Number(data.load5) || 0).toFixed(2) + ' · 15m ' + (Number(data.load15) || 0).toFixed(2);
+  const temps = (data.temperatures || []).slice().sort((a, b) => (Number(b.celsius) || 0) - (Number(a.celsius) || 0));
+  const hottest = temps[0];
+  refs.cards.temperature.value.textContent = hottest ? fmtTemp(hottest.celsius) : '—';
+  refs.cards.temperature.note.textContent = hottest ? [hottest.device, hottest.name].filter(Boolean).join(' ') : 'No sensors';
+  refs.tempSub.textContent = plural(temps.length, 'sensor');
+  if (temps.length) refs.tempGrid.replaceChildren(...temps.map(tempItem));
+  else refs.tempGrid.replaceChildren(el('p', { class: 'panel-note', text: 'No thermal sensors exposed.' }));
+  refs.uptime.textContent = '· up ' + fmtUptime(data.uptime_seconds);
+  refs.sub.textContent = plural(Number(data.process_count) || procs.length, 'process', 'processes') + ' · updated ' + fmtTime(data.sampled_at);
+  const scroll = refs.scroller ? refs.scroller.scrollTop : 0;
+  if (procs.length) refs.tbody.replaceChildren(...procs.map(processRow));
+  else refs.tbody.replaceChildren(el('tr', {}, td('No readable processes', 'muted'), td(''), td(''), td('')));
+  if (refs.scroller) refs.scroller.scrollTop = scroll;
+}
+
+function showMonitorUnavailable(message) {
+  view.replaceChildren(
+    page('Resource monitor', 'CPU, memory, temperatures and processes'),
+    panel('', el('div', {},
+      notice(message || 'Resource usage is unavailable.', true),
+      btn('Retry', { onClick: () => renderRoute() })
+    ))
+  );
+}
+
+function stopResourcePolling() {
+  if (resourceTimer) {
+    clearInterval(resourceTimer);
+    resourceTimer = null;
+  }
+}
+
+function viewMonitor(load) {
+  stopResourcePolling();
+  loading('Resource monitor');
+  let refs = null;
+  let busy = false;
+
+  async function refresh() {
+    if (busy || document.hidden || state.route !== 'monitor' || state.load !== load) return;
+    busy = true;
+    try {
+      const data = await api('/api/resources');
+      if (state.route !== 'monitor' || state.load !== load) return;
+      if (!data.ready) {
+        if (data.notice) {
+          done();
+          stopResourcePolling();
+          showMonitorUnavailable(data.notice);
+        }
+        return;
+      }
+      done();
+      if (!refs) {
+        refs = buildMonitorPage(data, refresh);
+        view.replaceChildren(refs.head, refs.body);
+      }
+      updateMonitorPage(refs, data);
+    } catch (e) {
+      if (e.message === 'Sign in required') return;
+      if (state.route !== 'monitor' || state.load !== load) return;
+      if (refs) return;
+      done();
+      stopResourcePolling();
+      showMonitorUnavailable(e.message);
+    } finally {
+      busy = false;
+    }
+  }
+
+  refresh();
+  resourceTimer = setInterval(refresh, RESOURCE_POLL_MS);
 }
 
 /* Settings */
@@ -868,7 +1591,7 @@ async function viewSettings(load) {
     const serverBody = el('div', {},
       el('dl', { class: 'fact-list' },
         el('div', {}, el('dt', { text: 'Host' }), el('dd', { text: ov.host.name })),
-        el('div', {}, el('dt', { text: 'OS' }), el('dd', { text: ov.host.os || 'Linux' })),
+        el('div', {}, el('dt', { text: 'OS' }), el('dd', {}, el('span', { class: 'os-name' }, distroMark(ov.host), el('span', { text: ov.host.os || 'Linux' })))),
         el('div', {}, el('dt', { text: 'Address' }), el('dd', { text: ov.host.addresses && ov.host.addresses.length ? ov.host.addresses.join(', ') : 'none' })),
         el('div', {}, el('dt', { text: 'Root' }), el('dd', { text: ov.host.root ? 'yes' : 'no' }))
       ),
@@ -1211,7 +1934,49 @@ function fmtBytes(n) {
   if (!n && n !== 0) return '—';
   if (n < 1024) return n + ' B';
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KiB';
-  return (n / (1024 * 1024)).toFixed(1) + ' MiB';
+  if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MiB';
+  if (n < 1024 * 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(1) + ' GiB';
+  return (n / (1024 * 1024 * 1024 * 1024)).toFixed(1) + ' TiB';
+}
+
+function fmtPercent(n) {
+  return (Number(n) || 0).toFixed(1) + '%';
+}
+
+function fmtTemp(n) {
+  return (Number(n) || 0).toFixed(1) + '°C';
+}
+
+function cpuTopologyText(data) {
+  const cores = Number(data && data.cpu_cores) || 0;
+  const threads = Number(data && data.cpu_threads) || 0;
+  const parts = [];
+  if (cores > 0) parts.push(plural(cores, 'core'));
+  if (threads > 0) parts.push(plural(threads, 'thread'));
+  return parts.length ? parts.join(' · ') : '—';
+}
+
+function hottestTemperature(data) {
+  const temps = (data && data.temperatures) || [];
+  return temps.slice().sort((a, b) => (Number(b.celsius) || 0) - (Number(a.celsius) || 0))[0] || null;
+}
+
+function fmtTime(value) {
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function fmtUptime(seconds) {
+  let s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const days = Math.floor(s / 86400);
+  s -= days * 86400;
+  const hours = Math.floor(s / 3600);
+  s -= hours * 3600;
+  const minutes = Math.floor(s / 60);
+  if (days) return days + 'd ' + hours + 'h';
+  if (hours) return hours + 'h ' + minutes + 'm';
+  return minutes + 'm';
 }
 
 async function testConfig() {
@@ -1224,6 +1989,73 @@ async function testConfig() {
     openInfo(r.valid ? 'Config valid' : 'Config invalid', r.valid ? 'No blocking errors' : 'testparm found problems', body);
   } catch (e) { toast(e.message, true); }
 }
+
+/* Top bar, search and menus */
+searchForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!searchInput.value.trim()) return;
+  if (searchResults.hidden) renderSearch();
+  if (searchItems.length) runSearchItem(searchItems[Math.max(0, searchActive)]);
+});
+searchInput.addEventListener('input', () => {
+  loadSearchShares();
+  renderSearch();
+});
+searchInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!searchResults.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      searchInput.value = '';
+      closeSearch();
+    }
+    return;
+  }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (searchInput.value.trim() && searchResults.hidden) renderSearch();
+    if (!searchItems.length) return;
+    e.preventDefault();
+    setSearchActive(searchActive + (e.key === 'ArrowDown' ? 1 : -1));
+  }
+});
+searchResults.addEventListener('click', (e) => {
+  const option = e.target && e.target.closest ? e.target.closest('.search-option') : null;
+  if (!option) return;
+  runSearchItem(searchItems[Number(option.dataset.index)]);
+});
+profileBtn.addEventListener('click', () => {
+  if (!profileMenu.hidden) {
+    closeProfile();
+    return;
+  }
+  closeSearch();
+  syncProfile();
+  profileMenu.hidden = false;
+  profileBtn.setAttribute('aria-expanded', 'true');
+  const first = profileMenu.querySelector('.menu-item');
+  if (first) first.focus();
+});
+profileMenu.addEventListener('focusout', () => {
+  setTimeout(() => {
+    if (profileMenu.hidden) return;
+    const wrap = profileBtn.closest('.profile-wrap');
+    if (wrap && !wrap.contains(document.activeElement)) closeProfile();
+  }, 0);
+});
+$('#profile-refresh').addEventListener('click', () => {
+  closeProfile();
+  renderRoute();
+});
+$('#profile-logout').addEventListener('click', logout);
+profileMenu.addEventListener('click', (e) => {
+  if (e.target && e.target.closest && e.target.closest('a')) closeProfile();
+});
+$('#bell').addEventListener('click', showAlerts);
+document.addEventListener('pointerdown', (e) => {
+  const target = e.target;
+  if (target && target.closest && !target.closest('.search-wrap')) closeSearch();
+  if (target && target.closest && !target.closest('.profile-wrap')) closeProfile(false);
+});
 
 /* Boot */
 $('#login-form').addEventListener('submit', async (e) => {
@@ -1255,8 +2087,9 @@ async function logout() {
 }
 
 $('#logout').addEventListener('click', logout);
-$('#refresh').addEventListener('click', () => renderRoute());
 $('#menu').addEventListener('click', () => {
+  closeSearch();
+  closeProfile();
   const open = app.classList.toggle('nav-open');
   $('#scrim').hidden = !open;
   $('#menu').setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -1275,7 +2108,14 @@ mobileNav.addEventListener('change', () => {
 });
 $('#scrim').addEventListener('click', closeNav);
 $('#close-nav').addEventListener('click', closeNav);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNav(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const menuWasOpen = profileMenu && !profileMenu.hidden;
+    closeNav();
+    closeSearch();
+    closeProfile(menuWasOpen);
+  }
+});
 window.addEventListener('hashchange', () => { if (!app.hidden) renderRoute(); });
 modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
 
@@ -1287,7 +2127,6 @@ modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); }
   } catch (e) { s = {}; }
   state.session = s;
   setVersion(s.version);
-  if (s.demo) $('#demo-badge').hidden = false;
   if (s.authenticated) {
     showApp();
     await boot();
