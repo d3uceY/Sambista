@@ -14,7 +14,8 @@ const searchResults = $('#search-results');
 const profileBtn = $('#profile');
 const profileMenu = $('#profile-menu');
 const state = { route: 'overview', load: 0, session: null, overview: null, update: null, updateLoading: false, searchShares: null, searchSharesError: false };
-const RESOURCE_POLL_MS = 3000;
+const RESOURCE_POLL_MS = 4000;
+const MONITOR_POLL_MS = 4000;
 let resourceTimer = null;
 const SEARCH_PAGES = [
   { label: 'Overview', hint: 'Host load, service, shares and activity', icon: 'overview', kind: 'Page', route: 'overview' },
@@ -349,7 +350,7 @@ function syncProfile() {
   const demoMode = !!(state.session && state.session.demo);
   if (role) role.textContent = demoMode ? 'Demo mode' : 'Sambista';
   const fine = $('#login-fine');
-  if (fine) fine.textContent = demoMode ? 'Demo mode. Sample data, nothing is written.' : 'One admin. Any browser on the LAN.';
+  if (fine) fine.textContent = demoMode ? 'Demo mode. Nothing is written.' : 'One admin, any LAN browser.';
   const loginNote = $('#login-note');
   if (loginNote) loginNote.textContent = demoMode ? 'Demo mode · password is demo' : 'Admin password for this server';
   if (addr) {
@@ -1382,6 +1383,27 @@ async function viewActivity(load) {
 }
 
 /* Monitor */
+const MONITOR_LIMITS = {
+  cpu: [70, 90],
+  memory: [75, 90],
+  load: [0.7, 1],
+  temperature: [70, 85],
+  processCpu: [20, 50],
+  processMemory: [10, 25]
+};
+
+function usageTone(value, limits) {
+  if (!Number.isFinite(value)) return '';
+  if (value >= limits[1]) return 'bad';
+  if (value >= limits[0]) return 'warn';
+  return '';
+}
+
+function setTone(node, tone) {
+  node.classList.remove('warn', 'bad');
+  if (tone) node.classList.add(tone);
+}
+
 function monitorCard(label) {
   const value = el('span', { class: 'stat-value', text: '—' });
   const note = el('span', { class: 'stat-note', text: '' });
@@ -1393,9 +1415,13 @@ function monitorCard(label) {
   };
 }
 
-function processRow(proc) {
+function processRow(proc, memoryTotal) {
   const name = proc && proc.name ? proc.name : 'Process';
-  return el('tr', {},
+  const cpuTone = usageTone(Number(proc.cpu_percent) || 0, MONITOR_LIMITS.processCpu);
+  const memPct = memoryTotal > 0 ? ((Number(proc.memory_bytes) || 0) / memoryTotal) * 100 : NaN;
+  const memTone = usageTone(memPct, MONITOR_LIMITS.processMemory);
+  const tone = cpuTone === 'bad' || memTone === 'bad' ? 'bad' : (cpuTone || memTone);
+  return el('tr', { class: tone ? 'row-' + tone : '' },
     td(el('span', { class: 'process-name', text: name, title: name })),
     td(fmtPercent(proc.cpu_percent), 'num right'),
     td(fmtBytes(proc.memory_bytes), 'num right'),
@@ -1407,12 +1433,13 @@ function tempItem(temp) {
   const name = temp && temp.name ? String(temp.name) : 'Sensor';
   const device = temp && temp.device ? String(temp.device) : '';
   const source = temp && temp.source ? String(temp.source) : '';
+  const tone = usageTone(Number(temp && temp.celsius) || 0, MONITOR_LIMITS.temperature);
   return el('div', { class: 'temp-item', title: [source, device].filter(Boolean).join(' · ') },
     el('div', { class: 'temp-label' },
       el('span', { class: 'temp-name', text: name }),
       el('span', { class: 'temp-device', text: device || source })
     ),
-    el('span', { class: 'temp-value', text: fmtTemp(temp && temp.celsius) })
+    el('span', { class: 'temp-value' + (tone ? ' ' + tone : ''), text: fmtTemp(temp && temp.celsius) })
   );
 }
 
@@ -1423,7 +1450,7 @@ function buildMonitorPage(data, refresh) {
     distroMark(host),
     el('span', { class: 'monitor-os', text: host.os || 'Linux' }),
     uptime,
-    el('span', { class: 'monitor-muted', text: '· every ' + (RESOURCE_POLL_MS / 1000) + 's' })
+    el('span', { class: 'monitor-muted', text: '· every ' + (MONITOR_POLL_MS / 1000) + 's' })
   );
   if (state.session && state.session.demo) {
     meta.append(el('span', { class: 'monitor-muted', text: '· demo data' }));
@@ -1461,23 +1488,29 @@ function updateMonitorPage(refs, data) {
   const used = Number(data.memory_used_bytes) || 0;
   const memPct = total ? Math.round((used / total) * 100) : 0;
   const procs = data.processes || [];
+  const logical = Number(data.cpu_threads) || Number(data.cpu_cores) || 0;
+  const load1 = Number(data.load1) || 0;
   refs.cards.cpu.value.textContent = fmtPercent(data.cpu_percent);
   refs.cards.cpu.note.textContent = cpuTopologyText(data);
+  setTone(refs.cards.cpu.value, usageTone(Number(data.cpu_percent) || 0, MONITOR_LIMITS.cpu));
   refs.cards.memory.value.textContent = fmtBytes(used);
   refs.cards.memory.note.textContent = memPct + '% of ' + fmtBytes(total);
-  refs.cards.load.value.textContent = (Number(data.load1) || 0).toFixed(2);
+  setTone(refs.cards.memory.value, usageTone(total > 0 ? (used / total) * 100 : NaN, MONITOR_LIMITS.memory));
+  refs.cards.load.value.textContent = load1.toFixed(2);
   refs.cards.load.note.textContent = '5m ' + (Number(data.load5) || 0).toFixed(2) + ' · 15m ' + (Number(data.load15) || 0).toFixed(2);
+  setTone(refs.cards.load.value, usageTone(logical > 0 ? load1 / logical : NaN, MONITOR_LIMITS.load));
   const temps = (data.temperatures || []).slice().sort((a, b) => (Number(b.celsius) || 0) - (Number(a.celsius) || 0));
   const hottest = temps[0];
   refs.cards.temperature.value.textContent = hottest ? fmtTemp(hottest.celsius) : '—';
   refs.cards.temperature.note.textContent = hottest ? [hottest.device, hottest.name].filter(Boolean).join(' ') : 'No sensors';
+  setTone(refs.cards.temperature.value, hottest ? usageTone(Number(hottest.celsius) || 0, MONITOR_LIMITS.temperature) : '');
   refs.tempSub.textContent = plural(temps.length, 'sensor');
   if (temps.length) refs.tempGrid.replaceChildren(...temps.map(tempItem));
   else refs.tempGrid.replaceChildren(el('p', { class: 'panel-note', text: 'No thermal sensors exposed.' }));
   refs.uptime.textContent = '· up ' + fmtUptime(data.uptime_seconds);
   refs.sub.textContent = plural(Number(data.process_count) || procs.length, 'process', 'processes') + ' · updated ' + fmtTime(data.sampled_at);
   const scroll = refs.scroller ? refs.scroller.scrollTop : 0;
-  if (procs.length) refs.tbody.replaceChildren(...procs.map(processRow));
+  if (procs.length) refs.tbody.replaceChildren(...procs.map((proc) => processRow(proc, total)));
   else refs.tbody.replaceChildren(el('tr', {}, td('No readable processes', 'muted'), td(''), td(''), td('')));
   if (refs.scroller) refs.scroller.scrollTop = scroll;
 }
@@ -1538,7 +1571,7 @@ function viewMonitor(load) {
   }
 
   refresh();
-  resourceTimer = setInterval(refresh, RESOURCE_POLL_MS);
+  resourceTimer = setInterval(refresh, MONITOR_POLL_MS);
 }
 
 /* Settings */
