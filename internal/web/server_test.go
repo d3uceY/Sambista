@@ -59,6 +59,12 @@ func TestAuthAndOverview(t *testing.T) {
 	}
 	resp.Body.Close()
 
+	resp = request(t, client, "GET", srv.URL+"/api/resources", "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth resources status = %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
 	resp = request(t, client, "POST", srv.URL+"/api/login", `{"password":"wrong"}`)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("wrong password status = %d", resp.StatusCode)
@@ -82,6 +88,44 @@ func TestAuthAndOverview(t *testing.T) {
 	}
 	if len(ov.Config.Backups) == 0 {
 		t.Fatal("expected demo backups")
+	}
+	if !ov.Sources.Shares || !ov.Sources.Users || !ov.Sources.Activity {
+		t.Fatalf("demo sources should be readable: %#v", ov.Sources)
+	}
+	if ov.Host.DistroLogo != "linuxmint" || ov.Host.DistroID != "linuxmint" {
+		t.Fatalf("demo host distro = %#v", ov.Host)
+	}
+
+	resp = request(t, client, "GET", srv.URL+"/api/resources", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("resources status = %d", resp.StatusCode)
+	}
+	if resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("resources cache = %q, want no-store", resp.Header.Get("Cache-Control"))
+	}
+	var rv samba.ResourceView
+	decode(t, resp, &rv)
+	if !rv.Ready || rv.ProcessCount == 0 || len(rv.Processes) == 0 {
+		t.Fatalf("demo resources = %#v", rv)
+	}
+	if rv.TemperatureCount == 0 || rv.TemperatureCount != len(rv.Temperatures) {
+		t.Fatalf("demo temperatures = %#v", rv.Temperatures)
+	}
+	if rv.CPUCores != 2 || rv.CPUThreads != 4 {
+		t.Fatalf("demo CPU topology = %d cores, %d threads", rv.CPUCores, rv.CPUThreads)
+	}
+	if rv.Host.DistroLogo != "linuxmint" || rv.Host.OS != "Linux Mint 22.3" {
+		t.Fatalf("demo distro = %#v", rv.Host)
+	}
+
+	resp = request(t, client, "GET", srv.URL+"/api/resources?summary=1", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("resources summary status = %d", resp.StatusCode)
+	}
+	var summary samba.ResourceView
+	decode(t, resp, &summary)
+	if len(summary.Processes) != 0 || summary.ProcessCount == 0 || summary.TemperatureCount == 0 {
+		t.Fatalf("resources summary should omit the process list: %#v", summary)
 	}
 }
 
@@ -174,6 +218,39 @@ func TestStaticAndHealth(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" {
 		t.Fatalf("logo status %d, content type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	resp, err = http.Get(srv.URL + "/distros/linuxmint.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logoBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/svg+xml" || !strings.Contains(string(logoBody), "<svg") {
+		t.Fatalf("distro logo status %d, content type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	resp, err = http.Get(srv.URL + "/inter-latin.woff2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "font/woff2" {
+		t.Fatalf("font status %d, content type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	resp, err = http.Get(srv.URL + "/Inter-OFL.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
+		t.Fatalf("license status %d, content type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	resp, err = http.Get(srv.URL + "/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("app.css cache = %q, want no-cache", resp.Header.Get("Cache-Control"))
 	}
 	resp, err = http.Get(srv.URL + "/api/health")
 	if err != nil {

@@ -20,11 +20,12 @@ import (
 )
 
 type Server struct {
-	mgr     samba.Manager
-	auth    *Auth
-	demo    bool
-	web     fs.FS
-	updates *update.Manager
+	mgr       samba.Manager
+	auth      *Auth
+	demo      bool
+	web       fs.FS
+	updates   *update.Manager
+	resources *resourceCache
 }
 
 func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
@@ -35,6 +36,7 @@ func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
 	updates := update.New(appversion.Version)
 	updates.AllowInstall = !demo && runtime.GOOS == "linux" && os.Geteuid() == 0
 	s := &Server{mgr: mgr, auth: auth, demo: demo, web: web, updates: updates}
+	s.resources = newResourceCache(mgr)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/session", s.handleSession)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
@@ -52,6 +54,7 @@ func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
 	mux.HandleFunc("POST /api/users/{name}/enable", s.guard(s.handleEnabled(true)))
 	mux.HandleFunc("DELETE /api/users/{name}", s.guard(s.handleDeleteUser))
 	mux.HandleFunc("GET /api/activity", s.guard(s.handleActivity))
+	mux.HandleFunc("GET /api/resources", s.guard(s.handleResources))
 	mux.HandleFunc("POST /api/service/reload", s.guard(s.handleReload))
 	mux.HandleFunc("POST /api/service/restart", s.guard(s.handleRestart))
 	mux.HandleFunc("POST /api/service/enable", s.guard(s.handleBoot(true)))
@@ -271,6 +274,18 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+func (s *Server) handleResources(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	v, ok := s.resources.latest()
+	if !ok {
+		v = samba.ResourceView{Notice: "Resource monitor is starting."}
+	}
+	if r.URL.Query().Get("summary") == "1" {
+		v.Processes = nil
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
 func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
 	if err := s.mgr.Reload(r.Context()); err != nil {
 		fail(w, http.StatusBadRequest, sanitizeError(err))
@@ -381,7 +396,13 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.serveFile(w, r, name, "public, max-age=3600")
+	cache := "public, max-age=3600"
+	if name == "index.html" {
+		cache = "no-store"
+	} else if name == "app.css" || name == "app.js" {
+		cache = "no-cache"
+	}
+	s.serveFile(w, r, name, cache)
 }
 
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name, cache string) {
@@ -398,6 +419,12 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name, cache s
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	case strings.HasSuffix(name, ".png"):
 		w.Header().Set("Content-Type", "image/png")
+	case strings.HasSuffix(name, ".svg"):
+		w.Header().Set("Content-Type", "image/svg+xml")
+	case strings.HasSuffix(name, ".woff2"):
+		w.Header().Set("Content-Type", "font/woff2")
+	case strings.HasSuffix(name, ".txt"):
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	default:
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	}
