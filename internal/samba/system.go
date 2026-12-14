@@ -15,11 +15,13 @@ import (
 )
 
 type Host struct {
-	Name      string   "json:\"name\""
-	OS        string   "json:\"os\""
-	Samba     string   "json:\"samba\""
-	Addresses []string "json:\"addresses\""
-	Root      bool     "json:\"root\""
+	Name       string   "json:\"name\""
+	OS         string   "json:\"os\""
+	DistroID   string   "json:\"distro_id\""
+	DistroLogo string   "json:\"distro_logo\""
+	Samba      string   "json:\"samba\""
+	Addresses  []string "json:\"addresses\""
+	Root       bool     "json:\"root\""
 }
 
 type Daemon struct {
@@ -89,15 +91,24 @@ type UsersView struct {
 	Notice string "json:\"notice,omitempty\""
 }
 
+// OverviewSources records whether each read-only data source could be read.
+// A false flag means its zero count is unknown, not an empty result.
+type OverviewSources struct {
+	Shares   bool "json:\"shares\""
+	Users    bool "json:\"users\""
+	Activity bool "json:\"activity\""
+}
+
 type Overview struct {
-	Host      Host         "json:\"host\""
-	Service   Service      "json:\"service\""
-	Config    ConfigInfo   "json:\"config\""
-	Counts    Counts       "json:\"counts\""
-	Shares    []Share      "json:\"shares\""
-	Activity  ActivityView "json:\"activity\""
-	Notices   []string     "json:\"notices,omitempty\""
-	CheckedAt time.Time    "json:\"checked_at\""
+	Host      Host            "json:\"host\""
+	Service   Service         "json:\"service\""
+	Config    ConfigInfo      "json:\"config\""
+	Counts    Counts          "json:\"counts\""
+	Shares    []Share         "json:\"shares\""
+	Activity  ActivityView    "json:\"activity\""
+	Sources   OverviewSources "json:\"sources\""
+	Notices   []string        "json:\"notices,omitempty\""
+	CheckedAt time.Time       "json:\"checked_at\""
 }
 
 type ConfigCheck struct {
@@ -111,6 +122,7 @@ type System struct {
 	DataDir    string
 	Root       bool
 	Validator  func(string) ([]string, error)
+	resources  resourceSampler
 }
 
 func NewSystem(configPath, dataDir string) *System {
@@ -511,21 +523,27 @@ func (s *System) Overview(ctx context.Context) (Overview, error) {
 			OpenFiles: act.OpenFiles, Locks: act.Locks,
 		},
 		Shares: shares, Activity: act, Notices: notices, CheckedAt: time.Now(),
+		Sources: OverviewSources{Shares: shareErr == nil, Users: users.Notice == "", Activity: act.Notice == ""},
 	}, nil
 }
 
 func (s *System) host() Host {
+	h := s.hostBase()
+	h.Samba = sambaVersion()
+	h.Addresses = LANAddresses()
+	return h
+}
+
+// hostBase reads only the static identity fields. It is cheap enough to use
+// while sampling resources every few seconds; Samba version and addresses are
+// added by host().
+func (s *System) hostBase() Host {
 	name, _ := os.Hostname()
-	osName := "Linux"
-	if b, err := os.ReadFile("/etc/os-release"); err == nil {
-		for _, line := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(line, "PRETTY_NAME=") {
-				osName = strings.Trim(strings.TrimPrefix(line, "PRETTY_NAME="), "\"")
-				break
-			}
-		}
+	rel := readOSRelease()
+	return Host{
+		Name: name, OS: osDisplayName(rel), DistroID: rel.ID,
+		DistroLogo: distroLogo(rel), Root: s.Root,
 	}
-	return Host{Name: name, OS: osName, Samba: sambaVersion(), Addresses: LANAddresses(), Root: s.Root}
 }
 
 func sambaVersion() string {

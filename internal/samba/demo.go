@@ -11,19 +11,22 @@ import (
 
 // Demo serves sample data for screenshots and for trying the UI without Samba.
 type Demo struct {
-	mu       sync.Mutex
-	shares   []Share
-	users    []User
-	sessions []Session
-	open     int
-	locks    int
-	boot     bool
-	backups  []Backup
+	mu            sync.Mutex
+	shares        []Share
+	users         []User
+	sessions      []Session
+	open          int
+	locks         int
+	boot          bool
+	backups       []Backup
+	resourceTicks uint64
+	created       time.Time
 }
 
 func NewDemo() *Demo {
 	now := time.Now()
 	return &Demo{
+		created: now,
 		shares: []Share{
 			{Name: "NAS", Path: "/srv/nas", Comment: "Home NAS storage", Browseable: true, ReadOnly: false, ValidUsers: "deuce", CreateMask: "0664", DirectoryMask: "0775", Folder: FolderInfo{Exists: true, Owner: "deuce", Group: "deuce", Mode: "0755"}},
 			{Name: "Documents", Path: "/srv/documents", Comment: "Team documents", Browseable: true, ReadOnly: false, ValidUsers: "@staff", WriteList: "@staff", CreateMask: "0660", DirectoryMask: "0770", Folder: FolderInfo{Exists: true, Owner: "deuce", Group: "staff", Mode: "0770"}},
@@ -220,10 +223,7 @@ func (d *Demo) Overview(context.Context) (Overview, error) {
 	users, _ := d.Users(context.Background())
 	act, _ := d.Activity(context.Background())
 	return Overview{
-		Host: Host{
-			Name: "deuce-HP-EliteBook", OS: "Linux Mint 22.3", Samba: "4.19.5",
-			Addresses: []string{"192.168.100.74"}, Root: true,
-		},
+		Host: demoHostInfo(),
 		Service: Service{
 			Smbd:    Daemon{State: "active", Active: true, Enabled: d.boot},
 			Nmbd:    Daemon{State: "active", Active: true, Enabled: d.boot},
@@ -240,6 +240,103 @@ func (d *Demo) Overview(context.Context) (Overview, error) {
 			OpenFiles: act.OpenFiles, Locks: act.Locks,
 		},
 		Shares: shares, Activity: act, CheckedAt: time.Now(),
+		Sources: OverviewSources{Shares: true, Users: true, Activity: true},
+	}, nil
+}
+
+func demoHostInfo() Host {
+	return Host{
+		Name: "deuce-HP-EliteBook", OS: "Linux Mint 22.3",
+		DistroID: "linuxmint", DistroLogo: "linuxmint",
+		Samba: "4.19.5", Addresses: []string{"192.168.100.74"}, Root: true,
+	}
+}
+
+// Resources returns plausible sample data for the monitor view. The values
+// change slightly on each sample so the live view can be exercised without
+// reading the host's /proc.
+func (d *Demo) Resources(context.Context) (ResourceView, error) {
+	d.mu.Lock()
+	tick := d.resourceTicks
+	d.resourceTicks++
+	d.mu.Unlock()
+
+	type demoProc struct {
+		name string
+		pid  int
+		cpu  float64
+		mib  uint64
+	}
+	base := []demoProc{
+		{"immich", 1894, 8.9, 721},
+		{"immich-api", 2402, 3.1, 374},
+		{"postgres", 34965, 1.6, 131},
+		{"cinnamon", 1400, 1.1, 203},
+		{"python", 179303, 0.9, 120},
+		{"valkey-server", 1878, 0.7, 16},
+		{"Xorg", 1080, 0.6, 108},
+		{"smbd", 864, 0.4, 24},
+		{"pipewire", 1500, 0.2, 14},
+		{"sambista", 2100, 0.2, 24},
+		{"nmbd", 865, 0.1, 12},
+		{"sshd", 900, 0.0, 7},
+	}
+	factor := 0.96 + float64(tick%5)*0.02
+	procs := make([]ProcessUsage, 0, len(base))
+	totalCPU := 0.0
+	for i, proc := range base {
+		cpu := round1(proc.cpu*factor + float64((int(tick)+i)%3)*0.1)
+		if cpu < 0 {
+			cpu = 0
+		}
+		totalCPU += cpu
+		procs = append(procs, ProcessUsage{
+			PID: proc.pid, Name: proc.name, CPUPercent: cpu,
+			MemoryBytes: proc.mib * 1024 * 1024,
+		})
+	}
+	sort.Slice(procs, func(i, j int) bool {
+		if procs[i].CPUPercent != procs[j].CPUPercent {
+			return procs[i].CPUPercent > procs[j].CPUPercent
+		}
+		return procs[i].MemoryBytes > procs[j].MemoryBytes
+	})
+
+	totalMem := uint64(7993776) * 1024
+	usedMem := uint64(2*1024*1024*1024) + uint64(900*1024*1024) + uint64(tick%4)*128*1024*1024
+	totalSwap := uint64(2 * 1024 * 1024 * 1024)
+	usedSwap := uint64(512*1024*1024) + uint64(tick%3)*64*1024*1024
+	uptime := uint64(7*3600+48*60) + uint64(time.Since(d.created).Seconds())
+	phase := float64(tick % 6)
+	temps := []TemperatureReading{
+		{Name: "Package id 0", Device: "coretemp", Source: "hwmon", Celsius: round1(55 + phase)},
+		{Name: "Core 0", Device: "coretemp", Source: "hwmon", Celsius: round1(54 + phase)},
+		{Name: "Core 1", Device: "coretemp", Source: "hwmon", Celsius: round1(53 + phase)},
+		{Name: "temp1", Device: "acpitz", Source: "hwmon", Celsius: round1(48 + phase)},
+		{Name: "iwlwifi_1", Device: "thermal_zone2", Source: "thermal", Celsius: round1(42 + phase*0.5)},
+		{Name: "Composite", Device: "nvme", Source: "hwmon", Celsius: round1(38 + phase*0.5)},
+	}
+	sort.Slice(temps, func(i, j int) bool { return temps[i].Celsius > temps[j].Celsius })
+	return ResourceView{
+		Ready:                true,
+		SampledAt:            time.Now(),
+		Host:                 demoHostInfo(),
+		CPUPercent:           round1(totalCPU + 1.3 + phase*0.1),
+		CPUCores:             2,
+		CPUThreads:           4,
+		Load1:                0.40 + phase*0.08,
+		Load5:                0.31 + phase*0.06,
+		Load15:               0.44 + phase*0.03,
+		UptimeSeconds:        uptime,
+		MemoryTotalBytes:     totalMem,
+		MemoryUsedBytes:      usedMem,
+		MemoryAvailableBytes: totalMem - usedMem,
+		SwapTotalBytes:       totalSwap,
+		SwapUsedBytes:        usedSwap,
+		Temperatures:         temps,
+		TemperatureCount:     len(temps),
+		Processes:            procs,
+		ProcessCount:         len(procs),
 	}, nil
 }
 

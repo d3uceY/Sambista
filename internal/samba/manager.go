@@ -15,6 +15,7 @@ type Manager interface {
 	SetUserEnabled(context.Context, string, bool) error
 	DeleteUser(context.Context, string) error
 	Activity(context.Context) (ActivityView, error)
+	Resources(context.Context) (ResourceView, error)
 	TestConfig(context.Context) (ConfigCheck, error)
 	Reload(context.Context) error
 	Restart(context.Context) error
