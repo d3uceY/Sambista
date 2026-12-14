@@ -27,7 +27,7 @@ cmd/sambista (CLI) ──┘        │
 | `internal/samba/folder_linux.go`, `folder_other.go` | Owner/group/mode on Linux; mode-only fallback |
 | `internal/samba/demo.go`, `manager.go` | Demo data; shared Manager interface |
 | `internal/web/server.go`, `auth.go` | Routes, auth guard, JSON; hash, sessions, rate limit, cookies |
-| `internal/web/monitor.go` | 3-second resource sampler cache and ticker |
+| `internal/web/monitor.go` | demand-driven resource sampler cache (Overview 5 s, Monitor 10 s) |
 | `internal/update/` | GitHub release check, semver, asset selection, checksum verification and atomic binary install |
 | `internal/web/web/` | index.html, app.css, app.js, Inter WOFF2 + licence, hat mark, favicon, touch icon; `distros/` holds the Simple Icons marks and their licence |
 | `internal/version/`, `assets/`, `dev-docs/`, `scripts/` | Version; logo sources; docs and screenshot; Playwright tools |

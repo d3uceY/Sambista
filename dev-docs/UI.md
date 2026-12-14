@@ -16,8 +16,8 @@ At 1024x768 the built Overview rows are title 88, cards 138, Host load card 311,
 
 ## Views
 
-- **Overview**: Host load strip between the summary cards and insight cards. Polls `/api/resources?summary=1` every 3 seconds while visible; shows CPU (cores and threads), Memory, Load average and Temperature.
-- **Monitor**: four metric cards, a temperature sensor grid and an all-process table, polling `/api/resources` every 3 seconds while its route is visible. Its header and the Settings OS row use the matched distro mark; demo mode marks the meta as demo data.
+- **Overview**: Host load strip between the summary cards and insight cards. Polls `/api/resources?summary=1` every 5 seconds while visible; shows CPU (cores and threads), Memory, Load average and Temperature.
+- **Monitor**: four metric cards, a temperature sensor grid and an all-process table, polling `/api/resources` every 10 seconds while its route is visible. Its header and the Settings OS row use the matched distro mark; demo mode marks the meta as demo data.
 - **Distro marks**: `/etc/os-release`, then `/usr/lib/os-release`, then `/etc/lsb-release`. The pretty name fills `host.os`. Matching normalizes the display fields, picks the longest supported slug, then checks the normalized ID map; unmatched or empty releases use `linux`. `host.distro_id` and `host.distro_logo` ride on the host object; the UI falls back to `linux.svg` if an image fails.
 
 ## Behaviour
