@@ -71,16 +71,18 @@ func readTemperatures(sysRoot string) []TemperatureReading {
 	zones, _ := filepath.Glob(filepath.Join(sysRoot, "class", "thermal", "thermal_zone*"))
 	sort.Strings(zones)
 	for _, zone := range zones {
-		celsius, ok := readMilliCelsius(filepath.Join(zone, "temp"))
-		if !ok {
-			continue
-		}
+		// Read the static type first: ACPI temperature reads are slow, so do
+		// not touch a zone that is only a duplicate of an hwmon sensor.
 		typeName := strings.TrimSpace(readSmallFile(filepath.Join(zone, "type")))
 		key := normalizeSensorKey(typeName)
 		// The hwmon device is the detailed view of the same sensor; skip its
 		// thermal-zone duplicate. CPU package thermal zones are duplicates of
 		// coretemp/k10temp hwmon when that driver is present.
 		if hwmonNames[key] || (hasCPUHwmon && cpuThermalTypes[key]) {
+			continue
+		}
+		celsius, ok := readMilliCelsius(filepath.Join(zone, "temp"))
+		if !ok {
 			continue
 		}
 		device := filepath.Base(zone)

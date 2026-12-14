@@ -340,6 +340,16 @@ func (d *Demo) Resources(context.Context) (ResourceView, error) {
 	}, nil
 }
 
+// ResourcesSummary is the host-only shape used by Overview's Host load strip.
+func (d *Demo) ResourcesSummary(ctx context.Context) (ResourceView, error) {
+	v, err := d.Resources(ctx)
+	if err != nil {
+		return v, err
+	}
+	v.Processes = nil
+	return v, nil
+}
+
 func (d *Demo) TestConfig(context.Context) (ConfigCheck, error) {
 	return ConfigCheck{Valid: true, Warnings: []string{"WARNING: The 'netbios name' is too long (max. 15 chars)."}}, nil
 }

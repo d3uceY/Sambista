@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func writeProcFile(t *testing.T, root, dir, name, content string) {
@@ -24,7 +25,7 @@ func writeProcFile(t *testing.T, root, dir, name, content string) {
 }
 
 func procStatLine(pid int, name string, utime, stime, start uint64) string {
-	return fmt.Sprintf("%d (%s) S 1 1 1 0 -1 4194304 20 0 0 0 %d %d 0 0 20 0 1 0 %d 1000 600 0 0", pid, name, utime, stime, start)
+	return fmt.Sprintf("%d (%s) S 1 1 1 0 -1 4194304 20 0 0 0 %d %d 0 0 20 0 1 0 %d 1000 100 0 0", pid, name, utime, stime, start)
 }
 
 func writeFakeProc(t *testing.T, root string, statLine string, appTicks, workerTicks uint64) {
@@ -34,11 +35,8 @@ func writeFakeProc(t *testing.T, root string, statLine string, appTicks, workerT
 	writeProcFile(t, root, "", "loadavg", "0.50 0.40 0.30 1/100 1234\n")
 	writeProcFile(t, root, "", "uptime", "1234.56 0.00\n")
 
-	writeProcFile(t, root, "100", "comm", "app\n")
 	writeProcFile(t, root, "100", "stat", procStatLine(100, "app", appTicks, 300, 400)+"\n")
 	writeProcFile(t, root, "100", "statm", "1200 300 0 0 0 0 0\n")
-
-	writeProcFile(t, root, "200", "comm", "worker\n")
 	writeProcFile(t, root, "200", "stat", procStatLine(200, "worker", workerTicks, 50, 500)+"\n")
 	writeProcFile(t, root, "200", "statm", "1200 100 0 0 0 0 0\n")
 }
@@ -147,14 +145,14 @@ func TestReadCPUList(t *testing.T) {
 }
 
 func TestParseProcStat(t *testing.T) {
-	ticks, start, err := parseProcStat(procStatLine(7, "with space", 12, 34, 99))
+	name, ticks, start, err := parseProcStatBytes([]byte(procStatLine(7, "with (space)", 12, 34, 99)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ticks != 46 || start != 99 {
-		t.Fatalf("ticks = %d, start = %d", ticks, start)
+	if name != "with (space)" || ticks != 46 || start != 99 {
+		t.Fatalf("name = %q, ticks = %d, start = %d", name, ticks, start)
 	}
-	if _, _, err := parseProcStat("short (x) S 1"); err == nil {
+	if _, _, _, err := parseProcStatBytes([]byte("short (x) S 1")); err == nil {
 		t.Fatal("short stat should fail")
 	}
 }
@@ -225,6 +223,136 @@ func TestResourceSamplerRequiresProcFiles(t *testing.T) {
 		t.Fatal("missing /proc/stat should return an error")
 	}
 }
+
+func TestResourceSamplerRebaselinesAfterIdleGap(t *testing.T) {
+	root := t.TempDir()
+	sysRoot := t.TempDir()
+	writeFakeProc(t, root, "cpu  110 0 50 840 0 0 0 0 0 0", 200, 50)
+	s := &resourceSampler{}
+	host := Host{}
+	if _, err := s.sample(context.Background(), root, sysRoot, host); err != nil {
+		t.Fatal(err)
+	}
+
+	writeFakeProc(t, root, "cpu  130 0 60 890 0 0 0 0 0 0", 240, 110)
+	s.prevAt = time.Now().Add(-2 * resourceStaleAfter)
+	stale, err := s.sample(context.Background(), root, sysRoot, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stale.Ready || stale.CPUPercent != 0 {
+		t.Fatalf("sample after an idle gap must only rebaseline: %#v", stale)
+	}
+
+	writeFakeProc(t, root, "cpu  150 0 70 940 0 0 0 0 0 0", 280, 170)
+	fresh, err := s.sample(context.Background(), root, sysRoot, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fresh.Ready || fresh.CPUPercent != 37.5 {
+		t.Fatalf("sample after rebaseline = ready %v, cpu %.1f", fresh.Ready, fresh.CPUPercent)
+	}
+	if len(fresh.Processes) != 2 || fresh.Processes[0].Name != "worker" || fresh.Processes[0].CPUPercent != 75 {
+		t.Fatalf("fresh processes = %#v", fresh.Processes)
+	}
+}
+
+func TestResourceSamplerSummarySkipsProcessFiles(t *testing.T) {
+	root := t.TempDir()
+	sysRoot := t.TempDir()
+	writeFakeProc(t, root, "cpu  110 0 50 840 0 0 0 0 0 0", 200, 50)
+	for _, pid := range []string{"100", "200"} {
+		for _, name := range []string{"stat", "statm"} {
+			if err := os.Remove(filepath.Join(root, pid, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "not-a-pid"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &resourceSampler{hostOnly: true}
+	view, err := s.sample(context.Background(), root, sysRoot, Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.ProcessCount != 2 || view.Processes != nil {
+		t.Fatalf("summary count = %d, processes = %#v", view.ProcessCount, view.Processes)
+	}
+	if view.CPUThreads != 2 || view.Load1 != 0.5 {
+		t.Fatalf("summary host fields = %#v", view)
+	}
+
+	writeFakeProc(t, root, "cpu  130 0 60 890 0 0 0 0 0 0", 240, 110)
+	second, err := s.sample(context.Background(), root, sysRoot, Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !second.Ready || second.CPUPercent != 37.5 || second.Processes != nil {
+		t.Fatalf("second summary sample = %#v", second)
+	}
+}
+
+func TestResourceSamplerCachesTemperatures(t *testing.T) {
+	root := t.TempDir()
+	sysRoot := t.TempDir()
+	writeFakeProc(t, root, "cpu  110 0 50 840 0 0 0 0 0 0", 200, 50)
+	writeProcFile(t, sysRoot, "class/hwmon/hwmon0", "name", "coretemp\n")
+	writeProcFile(t, sysRoot, "class/hwmon/hwmon0", "temp1_input", "55000\n")
+
+	s := &resourceSampler{}
+	host := Host{}
+	first, err := s.sample(context.Background(), root, sysRoot, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Temperatures) != 1 || first.Temperatures[0].Celsius != 55 {
+		t.Fatalf("first temperatures = %#v", first.Temperatures)
+	}
+
+	writeProcFile(t, sysRoot, "class/hwmon/hwmon0", "temp1_input", "60000\n")
+	second, err := s.sample(context.Background(), root, sysRoot, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Temperatures) != 1 || second.Temperatures[0].Celsius != 55 {
+		t.Fatalf("temperature refreshed before its cadence: %#v", second.Temperatures)
+	}
+
+	s.tempsAt = time.Now().Add(-resourceTemperatureInterval)
+	third, err := s.sample(context.Background(), root, sysRoot, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(third.Temperatures) != 1 || third.Temperatures[0].Celsius != 60 {
+		t.Fatalf("temperature was not refreshed after the cadence: %#v", third.Temperatures)
+	}
+}
+
+func benchmarkResources(b *testing.B, summary bool) {
+	if runtime.GOOS != "linux" {
+		b.Skip("reads the host's real /proc and /sys")
+	}
+	s := &System{summaryResources: resourceSampler{hostOnly: true}}
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		var err error
+		if summary {
+			_, err = s.ResourcesSummary(ctx)
+		} else {
+			_, err = s.Resources(ctx)
+		}
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkResourcesFull(b *testing.B)    { benchmarkResources(b, false) }
+func BenchmarkResourcesSummary(b *testing.B) { benchmarkResources(b, true) }
 
 func TestDistroLogoMatching(t *testing.T) {
 	cases := []struct {

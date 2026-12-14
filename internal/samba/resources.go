@@ -2,6 +2,7 @@ package samba
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -61,27 +62,47 @@ type procInfo struct {
 }
 
 type procSnapshot struct {
-	totalTicks uint64
-	idleTicks  uint64
-	threads    int
-	memTotal   uint64
-	memAvail   uint64
-	swapTotal  uint64
-	swapFree   uint64
-	load1      float64
-	load5      float64
-	load15     float64
-	uptime     uint64
-	processes  map[int]procInfo
+	totalTicks   uint64
+	idleTicks    uint64
+	threads      int
+	memTotal     uint64
+	memAvail     uint64
+	swapTotal    uint64
+	swapFree     uint64
+	load1        float64
+	load5        float64
+	load15       float64
+	uptime       uint64
+	processCount int
+	processes    map[int]procInfo
 }
+
+// A gap longer than this means the previous CPU counters are too old for a
+// useful delta; the next sample only re-establishes the baseline.
+const resourceStaleAfter = 15 * time.Second
+
+// ACPI sensor reads are slow, so thermal values refresh on their own cadence
+// instead of every CPU/process sample.
+const resourceTemperatureInterval = 15 * time.Second
 
 type resourceSampler struct {
-	mu   sync.Mutex
-	prev *procSnapshot
+	mu             sync.Mutex
+	prev           *procSnapshot
+	prevAt         time.Time
+	cores          int
+	coresRoot      string
+	coresKnown     bool
+	temps          []TemperatureReading
+	tempsAt        time.Time
+	tempsRoot      string
+	hostOnly       bool
+	procFiles      procFDCache
+	procStatmFiles procFDCache
 }
 
-// Resources reads the current host load. Linux is read from /proc; other
-// platforms get an explicit notice instead of invented values.
+// Resources reads the current host load, including every readable process.
+// Linux is read from /proc; other platforms get an explicit notice instead of
+// invented values.
 func (s *System) Resources(ctx context.Context) (ResourceView, error) {
 	host := s.hostBase()
 	if runtime.GOOS != "linux" {
@@ -90,20 +111,39 @@ func (s *System) Resources(ctx context.Context) (ResourceView, error) {
 	return s.resources.sample(ctx, "/proc", "/sys", host)
 }
 
+// ResourcesSummary reads the same host figures without scanning each process.
+func (s *System) ResourcesSummary(ctx context.Context) (ResourceView, error) {
+	host := s.hostBase()
+	if runtime.GOOS != "linux" {
+		return ResourceView{Host: host, Notice: "Resource usage is only available on Linux."}, nil
+	}
+	return s.summaryResources.sample(ctx, "/proc", "/sys", host)
+}
+
 func (s *resourceSampler) sample(ctx context.Context, procRoot, sysRoot string, host Host) (ResourceView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	snap, err := readProcSnapshot(ctx, procRoot)
+	snap, err := readProcSnapshot(ctx, procRoot, !s.hostOnly, &s.procFiles, &s.procStatmFiles)
 	if err != nil {
 		return ResourceView{}, err
 	}
 
-	temperatures := readTemperatures(sysRoot)
+	now := time.Now()
+	temperatures := s.temps
+	if s.tempsAt.IsZero() || s.tempsRoot != sysRoot || now.Sub(s.tempsAt) >= resourceTemperatureInterval {
+		temperatures = readTemperatures(sysRoot)
+		s.temps, s.tempsAt, s.tempsRoot = temperatures, now, sysRoot
+	}
+	cores := s.cores
+	if !s.coresKnown || s.coresRoot != sysRoot {
+		cores = readCPUCores(sysRoot)
+		s.cores, s.coresRoot, s.coresKnown = cores, sysRoot, true
+	}
 	view := ResourceView{
 		Host:             host,
-		SampledAt:        time.Now(),
-		CPUCores:         readCPUCores(sysRoot),
+		SampledAt:        now,
+		CPUCores:         cores,
 		CPUThreads:       snap.threads,
 		Load1:            snap.load1,
 		Load5:            snap.load5,
@@ -113,7 +153,7 @@ func (s *resourceSampler) sample(ctx context.Context, procRoot, sysRoot string, 
 		SwapTotalBytes:   snap.swapTotal,
 		Temperatures:     temperatures,
 		TemperatureCount: len(temperatures),
-		ProcessCount:     len(snap.processes),
+		ProcessCount:     snap.processCount,
 	}
 
 	avail := snap.memAvail
@@ -132,7 +172,8 @@ func (s *resourceSampler) sample(ctx context.Context, procRoot, sysRoot string, 
 	prev := s.prev
 	var totalDelta, idleDelta uint64
 	ready := false
-	if prev != nil && snap.totalTicks >= prev.totalTicks {
+	fresh := s.prevAt.IsZero() || now.Sub(s.prevAt) <= resourceStaleAfter
+	if prev != nil && fresh && snap.totalTicks >= prev.totalTicks {
 		totalDelta = snap.totalTicks - prev.totalTicks
 		if snap.idleTicks >= prev.idleTicks {
 			idleDelta = snap.idleTicks - prev.idleTicks
@@ -144,6 +185,12 @@ func (s *resourceSampler) sample(ctx context.Context, procRoot, sysRoot string, 
 		}
 	}
 	view.Ready = ready
+
+	if s.hostOnly {
+		s.prev = snap
+		s.prevAt = now
+		return view, nil
+	}
 
 	procs := make([]ProcessUsage, 0, len(snap.processes))
 	for pid, cur := range snap.processes {
@@ -166,6 +213,7 @@ func (s *resourceSampler) sample(ctx context.Context, procRoot, sysRoot string, 
 	})
 	view.Processes = procs
 	s.prev = snap
+	s.prevAt = now
 	return view, nil
 }
 
@@ -173,7 +221,7 @@ func round1(v float64) float64 {
 	return math.Round(v*10) / 10
 }
 
-func readProcSnapshot(ctx context.Context, root string) (*procSnapshot, error) {
+func readProcSnapshot(ctx context.Context, root string, withProcesses bool, cache, statmCache *procFDCache) (*procSnapshot, error) {
 	statData, err := os.ReadFile(filepath.Join(root, "stat"))
 	if err != nil {
 		return nil, fmt.Errorf("read host CPU: %w", err)
@@ -210,24 +258,35 @@ func readProcSnapshot(ctx context.Context, root string) (*procSnapshot, error) {
 		return nil, fmt.Errorf("parse uptime: %w", err)
 	}
 
-	processes, err := readProcProcesses(ctx, root)
-	if err != nil {
-		return nil, err
+	var processes map[int]procInfo
+	processCount := 0
+	if withProcesses {
+		processes, err = readProcProcesses(ctx, root, cache, statmCache)
+		if err != nil {
+			return nil, err
+		}
+		processCount = len(processes)
+	} else {
+		processCount, err = countProcProcesses(ctx, root)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return &procSnapshot{
-		totalTicks: total,
-		idleTicks:  idle,
-		threads:    threads,
-		memTotal:   memTotal,
-		memAvail:   memAvail,
-		swapTotal:  swapTotal,
-		swapFree:   swapFree,
-		load1:      load1,
-		load5:      load5,
-		load15:     load15,
-		uptime:     uptime,
-		processes:  processes,
+		totalTicks:   total,
+		idleTicks:    idle,
+		threads:      threads,
+		memTotal:     memTotal,
+		memAvail:     memAvail,
+		swapTotal:    swapTotal,
+		swapFree:     swapFree,
+		load1:        load1,
+		load5:        load5,
+		load15:       load15,
+		uptime:       uptime,
+		processCount: processCount,
+		processes:    processes,
 	}, nil
 }
 
@@ -417,89 +476,171 @@ func parseUptimeFile(data string) (uint64, error) {
 	return uint64(seconds), nil
 }
 
-func readProcProcesses(ctx context.Context, root string) (map[int]procInfo, error) {
-	entries, err := os.ReadDir(root)
+// procDirNames lists /proc without sorting or DirEntry allocations. Callers
+// only care about numeric names.
+func procDirNames(root string) ([]string, error) {
+	f, err := os.Open(root)
 	if err != nil {
 		return nil, fmt.Errorf("read process list: %w", err)
 	}
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return nil, fmt.Errorf("read process list: %w", err)
+	}
+	return names, nil
+}
+
+// countProcProcesses counts PID directories without opening per-process files.
+func countProcProcesses(ctx context.Context, root string) (int, error) {
+	names, err := procDirNames(root)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for i, name := range names {
+		if i%32 == 0 {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+		}
+		if _, err := strconv.Atoi(name); err == nil {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func readProcProcesses(ctx context.Context, root string, cache, statmCache *procFDCache) (map[int]procInfo, error) {
+	names, err := procDirNames(root)
+	if err != nil {
+		return nil, err
+	}
 	pageSize := uint64(os.Getpagesize())
-	processes := make(map[int]procInfo)
-	for i, entry := range entries {
+	processes := make(map[int]procInfo, len(names))
+	buf := make([]byte, 8*1024)
+	cache.beginScan()
+	statmCache.beginScan()
+	for i, dirName := range names {
 		if i%32 == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 		}
-		if !entry.IsDir() {
+		pid, perr := strconv.Atoi(dirName)
+		if perr != nil || pid < 0 {
 			continue
 		}
-		pid, perr := strconv.Atoi(entry.Name())
-		if perr != nil {
-			continue
-		}
-		dir := filepath.Join(root, entry.Name())
-
-		comm, rerr := os.ReadFile(filepath.Join(dir, "comm"))
+		stat, rerr := cache.read(pid, root, dirName, "stat", buf)
 		if rerr != nil {
 			continue
 		}
-		stat, rerr := os.ReadFile(filepath.Join(dir, "stat"))
-		if rerr != nil {
-			continue
-		}
-		ticks, start, perr := parseProcStat(string(stat))
+		name, ticks, start, perr := parseProcStatBytes(stat)
 		if perr != nil {
 			continue
 		}
-		statm, rerr := os.ReadFile(filepath.Join(dir, "statm"))
+		statm, rerr := statmCache.read(pid, root, dirName, "statm", buf)
 		if rerr != nil {
 			continue
 		}
-		rssBytes, perr := parseProcStatm(string(statm), pageSize)
-		if perr != nil {
+		rssPages, ok := parseProcStatmPages(statm)
+		if !ok {
 			continue
 		}
-		name := strings.TrimSpace(string(comm))
 		if name == "" {
 			name = strconv.Itoa(pid)
 		}
-		processes[pid] = procInfo{name: name, ticks: ticks, start: start, rssBytes: rssBytes}
+		processes[pid] = procInfo{name: name, ticks: ticks, start: start, rssBytes: rssPages * pageSize}
 	}
+	cache.endScan()
+	statmCache.endScan()
 	return processes, nil
 }
 
-func parseProcStat(data string) (ticks, start uint64, err error) {
-	closeParen := strings.LastIndexByte(data, ')')
-	if closeParen < 0 {
-		return 0, 0, errors.New("missing comm")
+// parseProcStat reads name, CPU ticks and start time from one /proc/<pid>/stat
+// line. The name lives between the first "(" and the last ")", so a name with
+// spaces or parentheses still parses; this removes the separate comm read.
+func parseProcUint(token []byte) (uint64, bool) {
+	if len(token) == 0 {
+		return 0, false
 	}
-	fields := strings.Fields(data[closeParen+1:])
-	if len(fields) < 20 {
-		return 0, 0, errors.New("short process stat")
+	var v uint64
+	for _, c := range token {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		v = v*10 + uint64(c-'0')
 	}
-	utime, err := strconv.ParseUint(fields[11], 10, 64)
-	if err != nil {
-		return 0, 0, err
-	}
-	stime, err := strconv.ParseUint(fields[12], 10, 64)
-	if err != nil {
-		return 0, 0, err
-	}
-	start, err = strconv.ParseUint(fields[19], 10, 64)
-	if err != nil {
-		return 0, 0, err
-	}
-	return utime + stime, start, nil
+	return v, true
 }
 
-func parseProcStatm(data string, pageSize uint64) (uint64, error) {
-	fields := strings.Fields(data)
-	if len(fields) < 2 {
-		return 0, errors.New("short process statm")
+// parseProcStatmPages returns field 2 (resident pages) of /proc/<pid>/statm.
+func parseProcStatmPages(data []byte) (uint64, bool) {
+	i := 0
+	for field := 0; field < 2; field++ {
+		for i < len(data) && data[i] <= ' ' {
+			i++
+		}
+		if i >= len(data) {
+			return 0, false
+		}
+		begin := i
+		for i < len(data) && data[i] > ' ' {
+			i++
+		}
+		if field == 1 {
+			return parseProcUint(data[begin:i])
+		}
 	}
-	pages, err := strconv.ParseUint(fields[1], 10, 64)
-	if err != nil {
-		return 0, err
+	return 0, false
+}
+
+// parseProcStatBytes parses one /proc/<pid>/stat line directly from bytes:
+// name (between the outer parentheses), CPU ticks (utime + stime) and start
+// time. It avoids string copies and strings.Fields on the hot process scan.
+func parseProcStatBytes(data []byte) (name string, ticks, start uint64, err error) {
+	openParen := bytes.IndexByte(data, '(')
+	closeParen := bytes.LastIndexByte(data, ')')
+	if openParen < 0 || closeParen <= openParen {
+		return "", 0, 0, errors.New("missing comm")
 	}
-	return pages * pageSize, nil
+	name = string(bytes.TrimSpace(data[openParen+1 : closeParen]))
+	rest := data[closeParen+1:]
+	var utime, stime uint64
+	field := 0
+	for i := 0; i < len(rest); {
+		for i < len(rest) && rest[i] <= ' ' {
+			i++
+		}
+		if i >= len(rest) {
+			break
+		}
+		begin := i
+		for i < len(rest) && rest[i] > ' ' {
+			i++
+		}
+		token := rest[begin:i]
+		switch field {
+		case 11:
+			v, ok := parseProcUint(token)
+			if !ok {
+				return "", 0, 0, errors.New("invalid proc stat")
+			}
+			utime = v
+		case 12:
+			v, ok := parseProcUint(token)
+			if !ok {
+				return "", 0, 0, errors.New("invalid proc stat")
+			}
+			stime = v
+		case 19:
+			v, ok := parseProcUint(token)
+			if !ok {
+				return "", 0, 0, errors.New("invalid proc stat")
+			}
+			return name, utime + stime, v, nil
+		}
+		field++
+	}
+	return "", 0, 0, errors.New("short process stat")
 }

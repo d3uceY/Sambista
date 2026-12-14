@@ -118,15 +118,19 @@ type ConfigCheck struct {
 
 // System talks to the host. Demo implements the same surface with sample data.
 type System struct {
-	ConfigPath string
-	DataDir    string
-	Root       bool
-	Validator  func(string) ([]string, error)
-	resources  resourceSampler
+	ConfigPath       string
+	DataDir          string
+	Root             bool
+	Validator        func(string) ([]string, error)
+	resources        resourceSampler
+	summaryResources resourceSampler
 }
 
 func NewSystem(configPath, dataDir string) *System {
-	return &System{ConfigPath: configPath, DataDir: dataDir, Root: os.Geteuid() == 0, Validator: testConfig}
+	return &System{
+		ConfigPath: configPath, DataDir: dataDir, Root: os.Geteuid() == 0, Validator: testConfig,
+		summaryResources: resourceSampler{hostOnly: true},
+	}
 }
 
 func (s *System) validate(path string) ([]string, error) {
