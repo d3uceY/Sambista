@@ -26,6 +26,7 @@ type Server struct {
 	web       fs.FS
 	updates   *update.Manager
 	resources *resourceCache
+	summary   *resourceCache
 }
 
 func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
@@ -36,7 +37,10 @@ func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
 	updates := update.New(appversion.Version)
 	updates.AllowInstall = !demo && runtime.GOOS == "linux" && os.Geteuid() == 0
 	s := &Server{mgr: mgr, auth: auth, demo: demo, web: web, updates: updates}
-	s.resources = newResourceCache(mgr)
+	s.resources = newResourceCache(mgr.Resources)
+	s.resources.refresh = monitorRefreshInterval
+	s.resources.idle = monitorIdleTimeout
+	s.summary = newResourceCache(mgr.ResourcesSummary)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/session", s.handleSession)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
@@ -276,12 +280,14 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleResources(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	v, ok := s.resources.latest()
+	cache := s.resources
+	if r.URL.Query().Get("summary") == "1" {
+		cache = s.summary
+	}
+	cache.touch()
+	v, ok := cache.latest()
 	if !ok {
 		v = samba.ResourceView{Notice: "Resource monitor is starting."}
-	}
-	if r.URL.Query().Get("summary") == "1" {
-		v.Processes = nil
 	}
 	writeJSON(w, http.StatusOK, v)
 }

@@ -9,29 +9,72 @@ import (
 	"sambista/internal/samba"
 )
 
-const resourceRefreshInterval = 3 * time.Second
+const (
+	resourceRefreshInterval = 4 * time.Second
+	monitorRefreshInterval  = 4 * time.Second
+	resourceIdleTimeout     = 8 * time.Second
+	monitorIdleTimeout      = 8 * time.Second
+	resourceWakeDelay       = 300 * time.Millisecond
+)
 
-// resourceCache owns the background ticker. Requests read the last sample, so a
-// frequent browser refresh never scans /proc itself.
+// resourceCache owns the sampler for one request shape. Sampling starts when a
+// browser polls and stops after a short quiet period, so an unwatched server
+// does no /proc reads at all. Requests read the last sample, never /proc.
 type resourceCache struct {
-	mgr     samba.Manager
-	mu      sync.RWMutex
-	view    samba.ResourceView
-	have    bool
-	lastErr string
+	fetch   func(context.Context) (samba.ResourceView, error)
+	refresh time.Duration
+	idle    time.Duration
+	wake    time.Duration
+
+	mu          sync.RWMutex
+	view        samba.ResourceView
+	have        bool
+	lastErr     string
+	lastRequest time.Time
+	running     bool
 }
 
-func newResourceCache(mgr samba.Manager) *resourceCache {
-	c := &resourceCache{mgr: mgr}
+func newResourceCache(fetch func(context.Context) (samba.ResourceView, error)) *resourceCache {
+	c := &resourceCache{
+		fetch: fetch, refresh: resourceRefreshInterval,
+		idle: resourceIdleTimeout, wake: resourceWakeDelay,
+	}
 	c.sample()
-	go c.loop()
 	return c
 }
 
+// touch records a poll and wakes the sampler if it has stopped.
+func (c *resourceCache) touch() {
+	c.mu.Lock()
+	c.lastRequest = time.Now()
+	if c.running {
+		c.mu.Unlock()
+		return
+	}
+	c.running = true
+	c.mu.Unlock()
+	go c.loop()
+}
+
 func (c *resourceCache) loop() {
-	ticker := time.NewTicker(resourceRefreshInterval)
+	// The first sample re-baselines the CPU counters (a long idle gap makes
+	// the old delta meaningless); the quick second one gives a valid wake-up
+	// delta instead of averaging over the idle gap.
+	c.sample()
+	time.Sleep(c.wake)
+	c.sample()
+
+	ticker := time.NewTicker(c.refresh)
 	defer ticker.Stop()
 	for range ticker.C {
+		c.mu.Lock()
+		idle := time.Since(c.lastRequest) > c.idle
+		if idle {
+			c.running = false
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Unlock()
 		c.sample()
 	}
 }
@@ -39,7 +82,7 @@ func (c *resourceCache) loop() {
 func (c *resourceCache) sample() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	v, err := c.mgr.Resources(ctx)
+	v, err := c.fetch(ctx)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
