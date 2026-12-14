@@ -14,6 +14,27 @@ const base = process.env.BASE || 'http://127.0.0.1:8099';
   await page.fill('#password', 'demo');
   await page.click('#login-form button[type="submit"]');
   await page.waitForSelector('.overview-grid');
+  await page.waitForFunction(() => {
+    const values = [...document.querySelectorAll('.host-load .load-value')];
+    return values.length === 4 && values.every((v) => v.textContent.trim() !== '—');
+  }, { timeout: 10000 });
+  const hostLoad = await page.locator('.host-load').innerText();
+  if (!/2 cores.*4 threads/.test(hostLoad)) throw new Error('overview host load CPU topology missing');
+  console.log('overview host load ok');
+
+  // Resource monitor and its distro mark.
+  await page.click('a[data-route="monitor"]');
+  await page.waitForSelector('.monitor-processes', { timeout: 10000 });
+  if ((await page.locator('.monitor-stat').count()) !== 4) throw new Error('monitor cards missing');
+  const monitorCpu = await page.locator('.monitor-stat').first().locator('.stat-note').innerText();
+  if (!/threads/.test(monitorCpu)) throw new Error('monitor CPU topology missing threads');
+  if (!(await page.locator('.monitor-temps .temp-item').count())) throw new Error('monitor temperatures missing');
+  const monitorLogo = await page.locator('.monitor-meta .distro-mark').evaluate((img) => ({
+    src: img.getAttribute('src'),
+    loaded: img.complete && img.naturalWidth > 0
+  }));
+  if (!monitorLogo.loaded) throw new Error('monitor distro mark did not load');
+  console.log('monitor ok');
 
   // Create a share from the Shares page.
   await page.click('a[data-route="shares"]');
