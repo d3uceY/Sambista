@@ -7,3 +7,5 @@ node_modules/
 /sambista
 .DS_Store
 .dsh/skills
+!dev-docs/references/
+!dev-docs/references/**.png
