@@ -11,6 +11,7 @@ Samba control for one Linux file server, from its terminal or any browser on the
 - Share CRUD with path, comment, allowed users, write list, masks and guest access.
 - Samba user list, add, password reset, disable/enable and remove.
 - Live connections, open files and locks from smbstatus.
+- Live host monitor: CPU (physical cores and logical threads), memory, load average, uptime and every readable process's CPU and RSS from /proc, plus thermal sensors from /sys, refreshed every 3 seconds. A compact Host load strip is on Overview; the full detail is on Monitor.
 - Folder owner, group and mode on share creation, with current permissions shown on each share.
 - Config check, reload, restart, boot enable/disable and backup restore from the browser or the CLI.
 - Every save runs testparm first, keeps a timestamped backup and reloads smbd without dropping sessions.
@@ -78,11 +79,13 @@ Commands that touch Samba accept `--config PATH` and `--state-dir DIR`. Password
 2. Open the printed LAN URL from any machine on the same network.
 3. Sign in with the admin password.
 
-The page is one HTML file, one CSS file and one JS file, plus a small logo, embedded in the binary. No CDN, no build step and no browser-side external assets.
+The page is one HTML file, one CSS file and one JS file, plus a small felt-hat mark, favicon, touch icon and 42 embedded Linux distro marks. Inter is self-hosted, not fetched from a CDN. Everything is embedded in the binary: no CDN, no build step and no browser-side external assets. Overview and the Monitor page read host CPU (physical cores and logical threads), memory, load, uptime and processes from /proc and temperatures from /sys/class/thermal and /sys/class/hwmon, refreshing every 3 seconds; the Monitor page adds the all-process table, while Overview carries the compact Host load strip. The distro mark is matched from /etc/os-release and falls back to Tux. VMs and containers without exposed thermal sensors show the monitor without those readings. Distro marks come from Simple Icons under CC0; the names and marks remain their owners' trademarks. The source and licence are in [simple-icons.txt](dev-docs/licenses/simple-icons.txt).
 
-![Sambista overview](dev-docs/screenshots/overview.png)
+![Sambista overview with the Host load strip](dev-docs/screenshots/overview.png)
 
-Screenshot uses demo data.
+![Sambista resource monitor with CPU, memory, temperatures and processes](dev-docs/screenshots/monitor.png)
+
+Screenshots use demo data.
 
 The share form edits the managed keys and leaves the rest of smb.conf alone.
 
@@ -135,4 +138,4 @@ See [DEV.md](dev-docs/DEV.md) for the implementation, API, Samba commands and te
 
 ## Design
 
-Paper, ink, one hat and one stamp. Overview leads with a service seal; the rest stays quiet. The direction is written in [DESIGN.md](dev-docs/DESIGN.md); product truth is in [PRODUCT.md](dev-docs/PRODUCT.md).
+A full-screen app: charcoal rail, full-width white header, grey canvas, four summary cards, a live Host load strip, two insight cards and a clean activity table. The rail and header stay full width while the page content caps at 1200px and centres on broad screens; the totals chart fills its card. Spacing sits on a 4px grid and the interface type scale is 12 to 28px across three weights. The original orange felt hat sits at the top of the rail; the accent is a restrained ochre drawn from the logo, while the canvas and card backgrounds stay neutral. The direction, data contract and operating rules are written in [DESIGN.md](dev-docs/DESIGN.md); product truth is in [PRODUCT.md](dev-docs/PRODUCT.md).
