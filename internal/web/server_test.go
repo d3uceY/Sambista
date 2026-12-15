@@ -129,6 +129,33 @@ func TestAuthAndOverview(t *testing.T) {
 	}
 }
 
+func TestGroupsEndpoint(t *testing.T) {
+	srv, client := testClient(t)
+	resp := request(t, client, "GET", srv.URL+"/api/groups", "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth groups status = %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	resp = request(t, client, "POST", srv.URL+"/api/login", `{"password":"demo"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	resp = request(t, client, "GET", srv.URL+"/api/groups", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("groups status = %d", resp.StatusCode)
+	}
+	var body struct {
+		Groups []string `json:"groups"`
+	}
+	decode(t, resp, &body)
+	if strings.Join(body.Groups, ",") != "deuce,media,staff" {
+		t.Fatalf("groups = %#v", body.Groups)
+	}
+}
+
 func TestServiceAndBackupEndpoints(t *testing.T) {
 	srv, client := testClient(t)
 	resp := request(t, client, "POST", srv.URL+"/api/login", `{"password":"demo"}`)

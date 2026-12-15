@@ -133,6 +133,14 @@ func TestParsePdbedit(t *testing.T) {
 	}
 }
 
+func TestParseGroups(t *testing.T) {
+	out := "staff:x:1001:deuce,mira\nmedia:x:1002:\nstaff:x:1001:deuce\n"
+	groups := parseGroups(out)
+	if strings.Join(groups, ",") != "media,staff" {
+		t.Fatalf("groups = %#v", groups)
+	}
+}
+
 func TestParseActivityByteRangeLocks(t *testing.T) {
 	out := []byte("{\"sessions\":{\"1\":{\"username\":\"deuce\",\"remote_machine\":\"LAPTOP\",\"auth_time\":\"2026-12-11T22:00:00Z\"}},\"tcons\":{\"1\":{\"service\":\"Media\",\"session_id\":\"1\"},\"2\":{\"service\":\"NAS\",\"session_id\":\"1\"}},\"open_files\":{\"a\":{}},\"byte_range_locks\":{\"/srv/a.txt\":{\"locks\":[{},{}]},\"/srv/b.txt\":{\"locks\":[{}]}}}")
 	act := parseActivity(out)
