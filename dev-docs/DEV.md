@@ -86,7 +86,7 @@ WantedBy=multi-user.target
 
 - One server, one admin.
 - Included smb.conf files are listed, not parsed or edited. Shares defined only in an include are invisible.
-- Groups, printers, file browsing and a web terminal are out of scope. `printers` and `print$` are hidden.
+- Group management, printers, file browsing and a web terminal are out of scope. Existing Unix groups are listed in the share form. `printers` and `print$` are hidden.
 - Backups are list/restore only; files are not browsable.
 - Folder ownership is applied only on create or with `apply_permissions`. Files inside are not chmodded.
 - Password reset is CLI-only. Sessions live in memory. HTTP only; LAN tool.

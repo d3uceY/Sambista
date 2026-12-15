@@ -25,6 +25,7 @@ Code: `internal/web/`, `internal/update/`.
 | `PUT` | `/api/shares/{name}` | share input |
 | `DELETE` | `/api/shares/{name}` | |
 | `GET` | `/api/users` | `{users: [...], notice?}` |
+| `GET` | `/api/groups` | `{groups: [...]}` local Unix group names |
 | `POST` | `/api/users` | `{name, password, create_unix}` |
 | `POST` | `/api/users/{name}/password` | `{password}` |
 | `POST` | `/api/users/{name}/disable` | |
