@@ -350,6 +350,40 @@ func (d *Demo) ResourcesSummary(ctx context.Context) (ResourceView, error) {
 	return v, nil
 }
 
+// DiskUsage returns sample storage numbers for the monitor. Like the live
+// reading, it describes one filesystem and its share folders.
+func (d *Demo) DiskUsage(context.Context) (DiskView, error) {
+	const gib = uint64(1) << 30
+	total := uint64(4_000_000_000_000)
+	free := uint64(1_080_000_000_000)
+	used := total - free
+	folders := []DiskFolder{
+		{Name: "Media", Path: "/srv/media", UsedBytes: 1150 * gib},
+		{Name: "NAS", Path: "/srv/nas", UsedBytes: 768 * gib},
+		{Name: "Documents", Path: "/srv/documents", UsedBytes: 184 * gib},
+		{Name: "Dropbox", Path: "/srv/dropbox", UsedBytes: 64 * gib},
+	}
+	var measured uint64
+	for _, folder := range folders {
+		measured += folder.UsedBytes
+	}
+	var other uint64
+	if used > measured {
+		other = used - measured
+	}
+	return DiskView{
+		SampledAt: time.Now(),
+		Filesystems: []DiskFilesystem{{
+			TotalBytes:  total,
+			UsedBytes:   used,
+			FreeBytes:   free,
+			UsedPercent: round1(float64(used) / float64(total) * 100),
+			OtherBytes:  other,
+			Folders:     folders,
+		}},
+	}, nil
+}
+
 func (d *Demo) TestConfig(context.Context) (ConfigCheck, error) {
 	return ConfigCheck{Valid: true, Warnings: []string{"WARNING: The 'netbios name' is too long (max. 15 chars)."}}, nil
 }

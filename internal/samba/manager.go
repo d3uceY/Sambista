@@ -17,6 +17,7 @@ type Manager interface {
 	Activity(context.Context) (ActivityView, error)
 	Resources(context.Context) (ResourceView, error)
 	ResourcesSummary(context.Context) (ResourceView, error)
+	DiskUsage(context.Context) (DiskView, error)
 	TestConfig(context.Context) (ConfigCheck, error)
 	Reload(context.Context) error
 	Restart(context.Context) error
