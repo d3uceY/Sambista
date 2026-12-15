@@ -79,8 +79,6 @@ Commands that touch Samba accept `--config PATH` and `--state-dir DIR`. Password
 2. Open the printed LAN URL from any machine on the same network.
 3. Sign in with the admin password.
 
-The page is one HTML file, one CSS file and one JS file, plus a small felt-hat mark, favicon, touch icon and 42 embedded Linux distro marks. Inter is self-hosted, not fetched from a CDN. Everything is embedded in the binary: no CDN, no build step and no browser-side external assets. Overview and the Monitor page read host CPU (physical cores and logical threads), memory, load, uptime and processes from /proc and temperatures from /sys/class/thermal and /sys/class/hwmon, refreshing every 5 seconds on Overview and every 10 seconds on Monitor while the page is open (thermal sensors every 30 seconds); the Monitor page adds the all-process table, while Overview carries the compact Host load strip. The distro mark is matched from /etc/os-release and falls back to Tux. VMs and containers without exposed thermal sensors show the monitor without those readings. Distro marks come from Simple Icons under CC0; the names and marks remain their owners' trademarks. The source and licence are in [simple-icons.txt](dev-docs/licenses/simple-icons.txt).
-
 ![Sambista overview with the Host load strip](dev-docs/screenshots/overview.png)
 
 ![Sambista resource monitor with CPU, memory, temperatures and processes](dev-docs/screenshots/monitor.png)
