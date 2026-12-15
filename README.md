@@ -4,17 +4,17 @@
 
 # Sambista
 
-Samba control for one Linux file server, from its terminal or any browser on the LAN.
+Samba control for Linux file server, from its terminal or any browser on the LAN.
 
 ## What it does
 
-- Share CRUD with path, comment, allowed users, write list, masks and guest access.
-- Samba user list, add, password reset, disable/enable and remove.
-- Live connections, open files and locks from smbstatus.
-- Live host monitor: CPU (physical cores and logical threads), memory, load average, uptime and every readable process's CPU and RSS from /proc, plus thermal sensors from /sys, refreshed every 5 seconds on Overview and every 10 seconds on Monitor while a Sambista page is open (temperatures at most every 30 seconds). A compact Host load strip is on Overview; the full detail is on Monitor.
-- Folder owner, group and mode on share creation, with current permissions shown on each share.
-- Config check, reload, restart, boot enable/disable and backup restore from the browser or the CLI.
-- Every save runs testparm first, keeps a timestamped backup and reloads smbd without dropping sessions.
+- Share CRUD: path, comment, allowed users, write list, masks, guest access.
+- Samba user management: list, add, password reset, disable/enable, remove.
+- Live `smbstatus`: connections, open files, locks.
+- Host monitor: CPU, memory, load, uptime, per-process CPU/RSS, temperatures.
+- Share folder owner, group, mode, and current permissions.
+- Config test, reload/restart, boot enable/disable, backup restore.
+- Every save runs `testparm`, creates a timestamped backup, and reloads `smbd`.
 
 ## Install
 
@@ -83,19 +83,19 @@ Commands that touch Samba accept `--config PATH` and `--state-dir DIR`. Password
 
 ![Sambista resource monitor with CPU, memory, temperatures and processes](dev-docs/screenshots/monitor.png)
 
-Screenshots use demo data.
-
-The share form edits the managed keys and leaves the rest of smb.conf alone.
-
 ## Updates
 
-After sign-in, Sambista checks the latest GitHub release for this repository. The version labels link to the repository and its releases; when a newer release exists, Overview and Settings offer the update.
+After sign-in, Sambista checks this repo's latest GitHub release.
 
-Installing an update from the UI requires Sambista to run as root, as the systemd unit does. It downloads the Linux archive, verifies the SHA-256 checksum, backs up the current binary, replaces it and restarts `sambista.service`. The admin password and Samba config are untouched; web sessions are in memory, so sign in again after the restart. Sambista never asks for a root or sudo password in the browser. If it is not running as root, it shows the manual command instead.
+If running as root, UI updates download the Linux archive, verify SHA-256, back up the current binary, replace it, and restart `sambista.service`.
 
-Releases are built by the tag-driven workflow in `.github/workflows/release.yaml`; push a version tag to publish the Linux archives and `checksums.txt`. Until a release exists, Settings says so.
+Admin password and Samba config stay unchanged. Sessions are memory-only, so sign in again after restart. The browser never asks for root or sudo credentials.
 
-Set `SAMBISTA_GITHUB_TOKEN` in the service environment (for example with `systemctl edit sambista`) to use a token for GitHub API checks if the server hits the unauthenticated rate limit.
+If not running as root, Sambista shows the manual update command.
+
+Releases are published by tags through `.github/workflows/release.yaml`, including Linux archives and `checksums.txt`.
+
+If GitHub API checks are rate-limited, set `SAMBISTA_GITHUB_TOKEN` in the service environment (for example via `systemctl edit sambista`).
 
 ## Demo
 
@@ -109,31 +109,18 @@ Password: `demo`. Changes stay in memory.
 
 ## Safety
 
-- Writes require root. Read-only runs still show the UI, with a notice and clear errors.
-- `testparm` gates every save. The live file is replaced only after it passes.
-- The previous file is copied to `<state>/backups` before each write; the last 20 are kept and can be restored.
+- Writes require root. Non-root runs are read-only.
+- `testparm` must pass before writes.
+- Each write backs up config to `<state>/backups` (last 20 kept).
 - `smbcontrol all reload-config` applies changes without dropping connections.
-- Updates are downloaded over HTTPS, verified against the release checksum and installed only by a root-run service. The browser never receives or sends a sudo password.
-- One admin password, PBKDF2-SHA256 with 210k rounds, HttpOnly SameSite=Strict session, 5-attempt login limit.
+- Updates use HTTPS + checksum verification and require a root-run service.
+- Auth: one admin password, PBKDF2-SHA256 (210k), HttpOnly SameSite=Strict session, 5-attempt login limit.
 - Mutations require JSON; cross-origin requests are rejected.
 
 HTTP is used on the LAN. Put it behind a TLS proxy if the network is not trusted.
-
-## Development
-
-```bash
-go test ./...
-go vet ./...
-```
-
-`scripts/shoot.cjs` captures the screenshot and `scripts/smoke.cjs` exercises the UI. Both need Playwright and a running demo server on port 8099. They are development tools, not app dependencies.
 
 See [DEV.md](dev-docs/DEV.md) for the implementation, API, Samba commands and test notes.
 
 ## License
 
 [MIT](LICENSE)
-
-## Design
-
-A full-screen app: charcoal rail, full-width white header, grey canvas, four summary cards, a live Host load strip, two insight cards and a clean activity table. The rail and header stay full width while the page content caps at 1200px and centres on broad screens; the totals chart fills its card. Spacing sits on a 4px grid and the interface type scale is 12 to 28px across three weights. The original orange felt hat sits at the top of the rail; the accent is a restrained ochre drawn from the logo, while the canvas and card backgrounds stay neutral. The direction, data contract and operating rules are written in [DESIGN.md](dev-docs/DESIGN.md); product truth is in [PRODUCT.md](dev-docs/PRODUCT.md).
