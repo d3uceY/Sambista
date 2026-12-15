@@ -151,6 +151,10 @@ func (d *Demo) Users(context.Context) (UsersView, error) {
 	return UsersView{Users: append([]User(nil), d.users...)}, nil
 }
 
+func (d *Demo) Groups(context.Context) ([]string, error) {
+	return []string{"deuce", "media", "staff"}, nil
+}
+
 func (d *Demo) CreateUser(_ context.Context, name, password string, _ bool) error {
 	if err := validateUser(name, password); err != nil {
 		return err

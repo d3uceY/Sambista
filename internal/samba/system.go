@@ -253,6 +253,29 @@ func (s *System) Users(context.Context) (UsersView, error) {
 	return UsersView{Users: parsePdbedit(string(out))}, nil
 }
 
+func (s *System) Groups(ctx context.Context) ([]string, error) {
+	out, err := exec.CommandContext(ctx, "getent", "group").Output()
+	if err != nil {
+		return nil, fmt.Errorf("list groups: %w", err)
+	}
+	return parseGroups(string(out)), nil
+}
+
+func parseGroups(out string) []string {
+	groups := []string{}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		name := strings.TrimSpace(strings.SplitN(line, ":", 2)[0])
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		groups = append(groups, name)
+	}
+	sort.Strings(groups)
+	return groups
+}
+
 func parsePdbedit(out string) []User {
 	users := []User{}
 	var cur *User

@@ -10,6 +10,7 @@ type Manager interface {
 	UpdateShare(context.Context, string, ShareInput) ([]string, error)
 	DeleteShare(context.Context, string) ([]string, error)
 	Users(context.Context) (UsersView, error)
+	Groups(context.Context) ([]string, error)
 	CreateUser(context.Context, string, string, bool) error
 	SetPassword(context.Context, string, string) error
 	SetUserEnabled(context.Context, string, bool) error
