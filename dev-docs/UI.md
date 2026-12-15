@@ -12,12 +12,12 @@ Inline SVG icons at 15-20px with 1.75-1.9 stroke; the chart and overview markup 
 
 The app fills the viewport: no presentation stage, outer frame or floating margins. A charcoal rail (clamp 204-240px) sits flush to the left edge; a full-width white header (64px) tops the #f3f3f3 canvas with 16px-radius white cards. The rail and header always fill their areas, while `.view` gains side padding past 1200px so the content column caps and centres. The accent is ochre, drawn from the original orange hat, which sits in a 40px cream disc at the top of the rail beside the two-line wordmark.
 
-At 1024x768 the built Overview rows are title 88, cards 138, Host load card 311, insight cards 473, activity card 707. The chart is a DOM/CSS grid that fills its card; labels and ticks stay fixed while the bar tracks stretch.
+At 1024x768 the built Overview rows are title 88, cards 138, Host load section head 275 with its panel at 311, Storage section head 437 with its panel at 473, insight cards 601 and Recent Activity 835. The view scrolls vertically; there is no horizontal overflow. The chart is a DOM/CSS grid that fills its card; labels and ticks stay fixed while the bar tracks stretch.
 
 ## Views
 
-- **Overview**: Host load strip between the summary cards and insight cards. Polls `/api/resources?summary=1` every 5 seconds while visible; shows CPU (cores and threads), Memory, Load average and Temperature.
-- **Monitor**: four metric cards, a temperature sensor grid and an all-process table, polling `/api/resources` every 10 seconds while its route is visible. Its header and the Settings OS row use the matched distro mark; demo mode marks the meta as demo data.
+- **Overview**: Host load strip between the summary cards and insight cards. Polls `/api/resources?summary=1` every 4 seconds while visible; shows CPU (cores and threads), Memory, Load average and Temperature. A compact Storage strip below it shows a used/free donut with used, free and total figures, fetched once from `/api/disk` per view, with a link to Monitor.
+- **Monitor**: four metric cards, a Storage card, a temperature sensor grid and an all-process table. `/api/resources` polls every 4 seconds while the route is visible; the Storage card's donut shows folders, other use and free space and is fetched only on entry and on Refresh. Its header and the Settings OS row use the matched distro mark; demo mode marks the meta as demo data.
 - **Distro marks**: `/etc/os-release`, then `/usr/lib/os-release`, then `/etc/lsb-release`. The pretty name fills `host.os`. Matching normalizes the display fields, picks the longest supported slug, then checks the normalized ID map; unmatched or empty releases use `linux`. `host.distro_id` and `host.distro_logo` ride on the host object; the UI falls back to `linux.svg` if an image fails.
 
 ## Behaviour

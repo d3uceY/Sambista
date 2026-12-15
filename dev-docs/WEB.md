@@ -32,6 +32,7 @@ Code: `internal/web/`, `internal/update/`.
 | `DELETE` | `/api/users/{name}` | |
 | `GET` | `/api/activity` | sessions, open files, locks, notice? |
 | `GET` | `/api/resources` | cached host CPU, memory, load, uptime, thermal sensors, and all readable processes; `?summary=1` omits the process list; auth-guarded (see RESOURCES.md) |
+| `GET` | `/api/disk` | fresh filesystem total/used/free and share folder sizes, grouped by filesystem; no cache (see STORAGE.md) |
 | `POST` | `/api/service/reload` | reload Samba config |
 | `POST` | `/api/service/restart` | restart smbd and nmbd |
 | `POST` | `/api/service/enable` | enable at boot |

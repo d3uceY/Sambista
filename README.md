@@ -12,6 +12,7 @@ Samba control for Linux file server, from its terminal or any browser on the LAN
 - Samba user management: list, add, password reset, disable/enable, remove.
 - Live `smbstatus`: connections, open files, locks.
 - Host monitor: CPU, memory, load, uptime, per-process CPU/RSS, temperatures.
+- Disk usage: used, free and total on Overview; per-share folder sizes on Monitor; measured on demand.
 - Share folder owner, group, mode, and current permissions.
 - Config test, reload/restart, boot enable/disable, backup restore.
 - Every save runs `testparm`, creates a timestamped backup, and reloads `smbd`.

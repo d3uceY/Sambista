@@ -14,6 +14,7 @@ A home-lab or small-office admin who owns the box. Knows enough Samba to fix it 
 - Add Samba users, reset passwords, disable access.
 - See connections and open files.
 - See live host load at a glance on Overview, with the full CPU (physical cores and logical threads), memory, load average, temperature, uptime and per-process detail on Monitor.
+- See filesystem used, free and total space; a summary on Overview and folder detail on Monitor.
 - Enable boot, restart daemons, restore config backups.
 - See whether a newer Sambista release is available and install it when running as root.
 - Apply changes without dropping sessions when possible.

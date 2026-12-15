@@ -33,6 +33,7 @@ fs.mkdirSync(path.dirname(out), { recursive: true });
     const values = [...document.querySelectorAll('.host-load .load-value')];
     return values.length === 4 && values.every((v) => v.textContent.trim() !== '—');
   }, { timeout: 10000 });
+  await page.waitForSelector('.overview-storage .donut', { timeout: 10000 });
   await page.waitForTimeout(400);
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -42,6 +43,7 @@ fs.mkdirSync(path.dirname(out), { recursive: true });
 
   await page.click('a[data-route="monitor"]');
   await page.waitForSelector('.monitor-processes', { timeout: 10000 });
+  await page.waitForSelector('.storage-fs .donut', { timeout: 10000 });
   await page.waitForTimeout(500);
   const monitorOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   console.log('monitor overflow px:', monitorOverflow);
