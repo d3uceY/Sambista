@@ -1881,6 +1881,7 @@ async function viewSettings(load) {
 /* Dialogs */
 function openDialog(opts) {
   closeModal();
+  modal.className = opts.dialogClass || '';
   const busyLabel = opts.busyLabel || 'Saving';
   const form = el('form', { class: 'dialog-form' });
   const head = el('div', { class: 'dialog-head' },
@@ -1948,7 +1949,14 @@ function openConfirm(title, message, label, action, busyLabel) {
   });
 }
 
-function field(label, input, hint) {
+function field(label, input, hint, info) {
+  if (info) {
+    return el('div', { class: 'field' },
+      fieldHeading(label, info, input.id || null),
+      input,
+      hint ? el('span', { class: 'field-hint', text: hint }) : null
+    );
+  }
   return el('label', { class: 'field' },
     el('span', { class: 'field-label', text: label }),
     input,
@@ -1962,9 +1970,365 @@ function checkbox(name, label, checked) {
   return el('label', { class: 'check-row' }, input, el('span', { text: label }));
 }
 
+function optionCheckbox(name, label, description, checked) {
+  const input = el('input', { type: 'checkbox', name });
+  input.checked = !!checked;
+  return el('label', { class: 'check-option' },
+    input,
+    el('span', { class: 'check-option-copy' },
+      el('span', { class: 'check-option-label', text: label }),
+      el('span', { class: 'check-option-desc', text: description })
+    )
+  );
+}
+
 function textInput(name, value, attrs) {
   const a = Object.assign({ type: 'text', name, value: value || '' }, attrs || {});
   return el('input', a);
+}
+
+let infoSeq = 0;
+
+function fieldHeading(label, info, inputId) {
+  const title = inputId
+    ? el('label', { class: 'field-label', for: inputId, text: label })
+    : el('span', { class: 'field-label', text: label });
+  return el('div', { class: 'field-head' }, title, info ? infoButton(label, info) : null);
+}
+
+function infoButton(label, text) {
+  const menuId = 'field-info-' + (++infoSeq);
+  const button = el('button', {
+    class: 'info-btn', type: 'button', popovertarget: menuId,
+    'aria-label': 'About ' + label, title: 'About ' + label,
+    'aria-expanded': 'false', 'aria-controls': menuId
+  }, icon('info'));
+  const menu = el('div', {
+    class: 'info-menu', id: menuId, popover: 'auto', role: 'note', tabindex: '-1', text
+  });
+  closePickerOnFocusOut(button, menu);
+  let scrollBound = false;
+  menu.addEventListener('toggle', () => {
+    const open = menu.matches(':popover-open');
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      placePopover(button, menu, 280);
+      menu.focus({ preventScroll: true });
+      if (!scrollBound) scrollBound = closePickerOnScroll(button, menu);
+    }
+  });
+  return el('span', { class: 'info-wrap' }, button, menu);
+}
+
+function splitAccess(value) {
+  return String(value || '').split(/[,\s]+/).map((v) => v.trim()).filter((v, i, list) => v && list.indexOf(v) === i);
+}
+
+function placePopover(trigger, menu, minWidth) {
+  const pad = 8;
+  const gap = 6;
+  const rect = trigger.getBoundingClientRect();
+  const width = Math.min(Math.max(rect.width, minWidth || 0), window.innerWidth - pad * 2);
+  menu.style.width = width + 'px';
+  menu.style.left = Math.max(pad, Math.min(rect.left, window.innerWidth - width - pad)) + 'px';
+  menu.style.top = (rect.bottom + gap) + 'px';
+  const placed = menu.getBoundingClientRect();
+  if (placed.bottom > window.innerHeight - pad) {
+    menu.style.top = Math.max(pad, rect.top - gap - placed.height) + 'px';
+  }
+}
+
+function closePickerOnFocusOut(trigger, menu) {
+  const leave = (e) => {
+    const next = e.relatedTarget;
+    if (next && (next === trigger || menu.contains(next))) return;
+    if (menu.matches(':popover-open')) menu.hidePopover();
+  };
+  trigger.addEventListener('focusout', leave);
+  menu.addEventListener('focusout', leave);
+}
+
+function closePickerOnScroll(trigger, menu) {
+  const scroller = trigger.closest('.dialog-body');
+  if (!scroller) return false;
+  scroller.addEventListener('scroll', () => {
+    if (menu.matches(':popover-open')) menu.hidePopover();
+  }, { passive: true });
+  return true;
+}
+
+function accessPicker(o) {
+  const menuId = o.id + '-menu';
+  const selected = splitAccess(o.value);
+  const directory = { users: [], groups: [], loaded: false, incomplete: false };
+  const hidden = el('input', { type: 'hidden', name: o.name });
+  const search = el('input', {
+    type: 'text', class: 'picker-search', placeholder: 'Search or type a name',
+    'aria-label': o.label + ': search or type a name', autocomplete: 'off', spellcheck: 'false'
+  });
+  const options = el('div', { class: 'access-options' });
+  const menu = el('div', { class: 'access-menu', id: menuId, popover: 'auto' },
+    el('div', { class: 'picker-search-wrap' }, icon('search'), search),
+    options
+  );
+  const values = el('div', { class: 'access-values' });
+  const toggle = el('button', {
+    class: 'access-toggle', type: 'button', popovertarget: menuId,
+    'aria-expanded': 'false', 'aria-controls': menuId
+  }, icon('chevron-down'));
+  const control = el('div', { class: 'access-control', id: o.id }, values, toggle);
+  let pressedOpen = false;
+  control.addEventListener('pointerdown', () => { pressedOpen = menu.matches(':popover-open'); });
+  control.addEventListener('click', (e) => {
+    const wasOpen = pressedOpen;
+    pressedOpen = false;
+    if (e.target.closest('.access-chip-remove') || e.target.closest('.access-toggle')) return;
+    if (wasOpen) {
+      if (menu.matches(':popover-open')) menu.hidePopover();
+      return;
+    }
+    toggle.click();
+  });
+
+  function sync() {
+    hidden.value = selected.join(', ');
+    const empty = !selected.length;
+    values.replaceChildren(...selected.map((value) => el('span', { class: 'access-chip' },
+      el('span', { class: 'access-chip-text', text: value }),
+      el('button', {
+        class: 'access-chip-remove', type: 'button', 'aria-label': 'Remove ' + value,
+        onClick: (e) => {
+          e.stopPropagation();
+          pressedOpen = false;
+          toggleValue(value, false);
+          toggle.focus({ preventScroll: true });
+        }
+      }, icon('x'))
+    )));
+    if (empty) values.append(el('span', { class: 'access-placeholder', text: o.placeholder }));
+    options.querySelectorAll('input[type="checkbox"]').forEach((box) => {
+      box.checked = selected.indexOf(box.dataset.value) >= 0;
+    });
+    toggle.setAttribute('aria-label', o.label + ': ' + (empty ? 'none selected' : selected.join(', ')));
+    control.classList.toggle('is-empty', empty);
+  }
+
+  function toggleValue(value, on) {
+    const at = selected.indexOf(value);
+    if (on && at < 0) selected.push(value);
+    if (!on && at >= 0) selected.splice(at, 1);
+    sync();
+  }
+
+  function addFromSearch() {
+    const query = search.value.trim();
+    if (!query) return;
+    splitAccess(query).forEach((part) => {
+      const known = optionValues().filter((v) => v.toLowerCase() === part.toLowerCase());
+      const value = known.length ? known[0] : part;
+      if (selected.indexOf(value) < 0) toggleValue(value, true);
+    });
+    search.value = '';
+    search.focus({ preventScroll: true });
+    render();
+  }
+
+  function optionValues() {
+    return directory.users.map((u) => u.name).concat(directory.groups.map((g) => '@' + g));
+  }
+
+  function optionRow(value, note) {
+    const box = el('input', { type: 'checkbox' });
+    box.dataset.value = value;
+    box.checked = selected.indexOf(value) >= 0;
+    box.addEventListener('change', () => toggleValue(value, box.checked));
+    return el('label', { class: 'access-option' },
+      box,
+      el('span', { class: 'access-option-text', text: value }),
+      note ? el('span', { class: 'access-option-note', text: note }) : null
+    );
+  }
+
+  function section(title, rows) {
+    if (!rows.length) return [];
+    return [el('div', { class: 'access-group-label', text: title })].concat(rows);
+  }
+
+  function render() {
+    const query = search.value.trim();
+    const q = query.toLowerCase();
+    const users = directory.users.filter((u) => u.name.toLowerCase().indexOf(q) >= 0).map((u) => ({ value: u.name, note: u.disabled ? 'Disabled' : '' }));
+    const groups = directory.groups.filter((g) => ('@' + g).toLowerCase().indexOf(q) >= 0).map((g) => ({ value: '@' + g, note: '' }));
+    const known = optionValues().map((v) => v.toLowerCase());
+    const extra = selected.filter((v) => known.indexOf(v.toLowerCase()) < 0 && v.toLowerCase().indexOf(q) >= 0).map((v) => ({ value: v, note: '' }));
+    const found = users.concat(groups);
+    const exact = found.some((v) => v.value.toLowerCase() === q);
+    const kids = [];
+    kids.push(...section('Users', users.map((u) => optionRow(u.value, u.note))));
+    kids.push(...section('Groups', groups.map((g) => optionRow(g.value, g.note))));
+    kids.push(...section('Other selected', extra.map((v) => optionRow(v.value, v.note))));
+    if (!directory.loaded) kids.push(el('p', { class: 'access-note', text: 'Loading users and groups…' }));
+    else if (directory.incomplete) kids.push(el('p', { class: 'access-note', text: 'Some names could not be loaded. Type one and press Enter.' }));
+    else if (!found.length && !extra.length && !query) kids.push(el('p', { class: 'access-note', text: 'No users or groups found. Type a name and press Enter.' }));
+    if (query && !exact) {
+      kids.push(el('button', {
+        class: 'access-add', type: 'button',
+        onClick: addFromSearch
+      }, icon('plus'), el('span', { text: 'Add “' + query + '”' })));
+    }
+    options.replaceChildren(...kids);
+  }
+
+  search.addEventListener('input', render);
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addFromSearch();
+    }
+  });
+  closePickerOnFocusOut(toggle, menu);
+  let scrollBound = false;
+  menu.addEventListener('toggle', () => {
+    const open = menu.matches(':popover-open');
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    control.classList.toggle('is-open', open);
+    if (open) {
+      render();
+      placePopover(control, menu, 300);
+      search.focus({ preventScroll: true });
+      if (!scrollBound) scrollBound = closePickerOnScroll(toggle, menu);
+    } else if (search.value) {
+      search.value = '';
+      render();
+    }
+  });
+
+  sync();
+  render();
+  const node = el('div', { class: 'field' },
+    fieldHeading(o.label, o.info, null),
+    hidden,
+    control,
+    o.hint ? el('span', { class: 'field-hint', text: o.hint }) : null,
+    menu
+  );
+  return {
+    node,
+    setDirectory(result) {
+      directory.users = result.users;
+      directory.groups = result.groups;
+      directory.incomplete = result.incomplete;
+      directory.loaded = true;
+      render();
+      sync();
+    }
+  };
+}
+
+function modeValue(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return { empty: true, valid: true, special: 0, perms: 0 };
+  const match = /^0?([0-7]{3,4})$/.exec(text);
+  if (!match) return { empty: false, valid: false, special: 0, perms: 0 };
+  const digits = match[1];
+  return {
+    empty: false, valid: true,
+    special: digits.length === 4 ? parseInt(digits[0], 8) : 0,
+    perms: parseInt(digits.slice(-3), 8)
+  };
+}
+
+function modeText(bits) {
+  const text = (bits & 4 ? 'r' : '') + (bits & 2 ? 'w' : '') + (bits & 1 ? 'x' : '');
+  return text || '—';
+}
+
+function modeSummary(mode) {
+  if (mode.empty) return 'No permissions set';
+  if (!mode.valid) return 'Use octal digits, e.g. 0664';
+  return 'Owner ' + modeText((mode.perms >> 6) & 7) +
+    ' · Group ' + modeText((mode.perms >> 3) & 7) +
+    ' · Other ' + modeText(mode.perms & 7);
+}
+
+function modeField(o) {
+  const menuId = o.id + '-menu';
+  const input = textInput(o.name, o.value, {
+    id: o.id, placeholder: o.placeholder, maxlength: '5', inputmode: 'numeric',
+    pattern: '0?[0-7]{3,4}', autocomplete: 'off', spellcheck: 'false'
+  });
+  const readout = el('span', { class: 'mode-readout' });
+  const trigger = el('button', {
+    class: 'mode-trigger', type: 'button', id: o.id + '-permissions', popovertarget: menuId,
+    'aria-expanded': 'false', 'aria-controls': menuId, title: 'Pick read, write and execute permissions'
+  }, el('span', { text: 'Permissions' }), icon('chevron-down'));
+  trigger.setAttribute('aria-label', o.label + ' permissions');
+  const boxes = new Map();
+  const roles = ['Owner', 'Group', 'Other'];
+  const rows = [
+    { label: 'Read', bits: [0o400, 0o040, 0o004] },
+    { label: 'Write', bits: [0o200, 0o020, 0o002] },
+    { label: 'Execute', bits: [0o100, 0o010, 0o001] }
+  ];
+  const grid = el('div', { class: 'mode-grid', role: 'group', 'aria-label': o.label + ' permissions' },
+    el('span', {}), ...roles.map((role) => el('span', { class: 'mode-grid-col', text: role }))
+  );
+  rows.forEach((row) => {
+    grid.append(el('span', { class: 'mode-row-label', text: row.label }));
+    row.bits.forEach((bit, index) => {
+      const box = el('input', { type: 'checkbox', 'aria-label': roles[index] + ' ' + row.label.toLowerCase() });
+      box.addEventListener('change', () => {
+        const mode = modeValue(input.value);
+        const special = mode.valid ? mode.special : 0;
+        let perms = mode.valid ? mode.perms : 0;
+        if (box.checked) perms |= bit;
+        else perms &= ~bit;
+        input.value = (special ? String(special) : '0') + (perms & 0o777).toString(8).padStart(3, '0');
+        sync();
+      });
+      boxes.set(bit, box);
+      grid.append(el('label', { class: 'mode-check' }, box));
+    });
+  });
+  const menu = el('div', { class: 'mode-menu', id: menuId, popover: 'auto' }, grid);
+
+  function sync() {
+    const mode = modeValue(input.value);
+    readout.textContent = modeSummary(mode);
+    readout.classList.toggle('invalid', !mode.valid);
+    boxes.forEach((box, bit) => { box.checked = mode.valid && !mode.empty && (mode.perms & bit) !== 0; });
+  }
+
+  input.addEventListener('input', sync);
+  closePickerOnFocusOut(trigger, menu);
+  let scrollBound = false;
+  menu.addEventListener('toggle', () => {
+    const open = menu.matches(':popover-open');
+    trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      placePopover(trigger, menu, 288);
+      const first = grid.querySelector('input');
+      if (first) first.focus({ preventScroll: true });
+      if (!scrollBound) scrollBound = closePickerOnScroll(trigger, menu);
+    }
+  });
+  sync();
+  return el('div', { class: 'field' },
+    fieldHeading(o.label, o.info, o.id),
+    el('div', { class: 'mode-control' }, input, trigger),
+    readout,
+    o.hint ? el('span', { class: 'field-hint', text: o.hint }) : null,
+    menu
+  );
+}
+
+async function shareDirectory() {
+  const [users, groups] = await Promise.allSettled([api('/api/users'), api('/api/groups')]);
+  return {
+    users: users.status === 'fulfilled' ? (users.value.users || []) : [],
+    groups: groups.status === 'fulfilled' ? (groups.value.groups || []) : [],
+    incomplete: users.status !== 'fulfilled' || groups.status !== 'fulfilled'
+  };
 }
 
 function openShareForm(share) {
@@ -1975,45 +2339,80 @@ function openShareForm(share) {
   });
   const path = textInput('path', share ? share.path : '', { required: true, placeholder: '/srv/share' });
   const comment = textInput('comment', share ? share.comment : '');
-  const valid = textInput('valid_users', share ? share.valid_users : '', { placeholder: 'deuce, @staff' });
-  const write = textInput('write_list', share ? share.write_list : '', { placeholder: 'deuce, @staff' });
-  const cmask = textInput('create_mask', share ? share.create_mask : '', { placeholder: '0664' });
-  const dmask = textInput('directory_mask', share ? share.directory_mask : '', { placeholder: '0775' });
-  const fgroup = textInput('force_group', share ? share.force_group : '', { placeholder: 'staff' });
-  const owner = textInput('owner', share && share.folder ? share.folder.owner : '', { placeholder: 'deuce' });
-  const group = textInput('group', share && share.folder ? share.folder.group : '', { placeholder: 'deuce' });
-  const dirMode = textInput('dir_mode', share && share.folder ? share.folder.mode : '0755', { placeholder: '0755' });
+  const usersList = el('datalist', { id: 'share-user-options' });
+  const groupsList = el('datalist', { id: 'share-group-options' });
+  const valid = accessPicker({
+    id: 'share-allowed', name: 'valid_users', label: 'Allowed users and groups',
+    value: share ? share.valid_users : '', placeholder: 'Choose users or groups',
+    hint: 'Empty means everyone'
+  });
+  const write = accessPicker({
+    id: 'share-write', name: 'write_list', label: 'Write list',
+    value: share ? share.write_list : '', placeholder: 'Choose users or groups',
+    hint: 'Empty means standard permissions',
+    info: 'Users and groups who can write even when Read only is on.'
+  });
+  const fgroup = textInput('force_group', share ? share.force_group : '', {
+    id: 'share-force-group', placeholder: 'staff', list: 'share-group-options', autocomplete: 'off'
+  });
+  const owner = textInput('owner', share && share.folder ? share.folder.owner : '', {
+    id: 'share-owner', placeholder: 'deuce', list: 'share-user-options', autocomplete: 'off'
+  });
+  const group = textInput('group', share && share.folder ? share.folder.group : '', {
+    id: 'share-folder-group', placeholder: 'deuce', list: 'share-group-options', autocomplete: 'off'
+  });
+  const cmask = modeField({
+    id: 'share-create-mask', name: 'create_mask', label: 'Create mask',
+    value: share ? share.create_mask : '', placeholder: '0664',
+    hint: 'Maximum permissions for new files',
+    info: 'Applies to files created through this share. Files added on the server keep their own permissions.'
+  });
+  const dmask = modeField({
+    id: 'share-directory-mask', name: 'directory_mask', label: 'Directory mask',
+    value: share ? share.directory_mask : '', placeholder: '0775',
+    hint: 'Maximum permissions for new folders',
+    info: 'Applies to folders created through this share. Folders added on the server keep their own permissions.'
+  });
+  const dirMode = modeField({
+    id: 'share-folder-mode', name: 'dir_mode', label: 'Folder mode',
+    value: share && share.folder ? share.folder.mode : '0755', placeholder: '0755',
+    hint: 'Used when the folder is created or applied'
+  });
 
   const body = el('div', {},
     el('div', { class: 'form-grid' },
       field('Name', name, 'Used in the network path'),
       field('Path', path, 'Absolute path on this server'),
       el('div', { class: 'span-2' }, field('Comment', comment)),
-      field('Allowed users', valid, 'Empty means everyone'),
-      field('Write list', write, 'Empty means standard permissions'),
-      field('Create mask', cmask, 'e.g. 0664'),
-      field('Directory mask', dmask, 'e.g. 0775'),
-      field('Force group', fgroup, 'Optional'),
-      field('Folder owner', owner, 'Defaults to the only allowed user'),
-      field('Folder group', group, 'Optional'),
-      field('Folder mode', dirMode, 'e.g. 0755'),
-      el('div', { class: 'span-2' },
-        el('div', { class: 'tag-list' },
-          checkbox('browseable', 'Browseable', share ? share.browseable : true),
-          checkbox('read_only', 'Read only', share ? share.read_only : false),
-          checkbox('guest_ok', 'Guest access', share ? share.guest_ok : false),
-          editing ? null : checkbox('create_dir', 'Create folder if missing', false),
-          checkbox('apply_permissions', 'Apply owner and mode', false)
+      valid.node,
+      write.node,
+      field('Folder owner', owner, 'Defaults to the only allowed user', 'Unix owner. Applied when a missing folder is created or Apply owner and mode is on.'),
+      field('Folder group', group, 'Optional; pick or type', 'Unix group. Applied with Folder owner.'),
+      dirMode,
+      field('Force group', fgroup, 'Optional; pick or type', 'Every session uses this group for permission checks and new files.'),
+      cmask,
+      dmask,
+      el('div', { class: 'span-2 option-group' },
+        el('div', { class: 'field-head' }, el('span', { class: 'field-label', text: 'Options' })),
+        el('div', { class: 'option-grid' },
+          optionCheckbox('browseable', 'Browseable', 'Show in the network browser', share ? share.browseable : true),
+          optionCheckbox('read_only', 'Read only', 'Blocks writes except for the Write list', share ? share.read_only : false),
+          optionCheckbox('guest_ok', 'Guest access', 'Allow connections without signing in', share ? share.guest_ok : false),
+          editing ? null : optionCheckbox('create_dir', 'Create folder if missing', 'Make the path when saving', false),
+          optionCheckbox('apply_permissions', 'Apply owner and mode', 'Also change the existing folder', false)
         )
       ),
       editing ? el('p', { class: 'panel-note span-2', text: 'Folder: ' + folderText(share.folder) }) : null
     ),
+    usersList,
+    groupsList,
     el('p', { class: 'form-error', role: 'alert', hidden: true })
   );
 
   openDialog({
     title: editing ? 'Edit share' : 'New share',
     subtitle: editing ? share.path : 'A folder on this server',
+    dialogClass: 'share-dialog',
     body,
     actions: [
       btn('Cancel', { onClick: closeModal }),
@@ -2047,6 +2446,13 @@ function openShareForm(share) {
       else toast(editing ? 'Share saved' : 'Share created');
       renderRoute();
     }
+  });
+
+  shareDirectory().then((result) => {
+    valid.setDirectory(result);
+    write.setDirectory(result);
+    usersList.replaceChildren(...result.users.map((u) => el('option', { value: u.name })));
+    groupsList.replaceChildren(...result.groups.map((g) => el('option', { value: g })));
   });
 }
 
