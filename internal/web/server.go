@@ -59,6 +59,7 @@ func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
 	mux.HandleFunc("DELETE /api/users/{name}", s.guard(s.handleDeleteUser))
 	mux.HandleFunc("GET /api/activity", s.guard(s.handleActivity))
 	mux.HandleFunc("GET /api/resources", s.guard(s.handleResources))
+	mux.HandleFunc("GET /api/disk", s.guard(s.handleDisk))
 	mux.HandleFunc("POST /api/service/reload", s.guard(s.handleReload))
 	mux.HandleFunc("POST /api/service/restart", s.guard(s.handleRestart))
 	mux.HandleFunc("POST /api/service/enable", s.guard(s.handleBoot(true)))
@@ -288,6 +289,16 @@ func (s *Server) handleResources(w http.ResponseWriter, r *http.Request) {
 	v, ok := cache.latest()
 	if !ok {
 		v = samba.ResourceView{Notice: "Resource monitor is starting."}
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) handleDisk(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	v, err := s.mgr.DiskUsage(r.Context())
+	if err != nil {
+		fail(w, http.StatusInternalServerError, sanitizeError(err))
+		return
 	}
 	writeJSON(w, http.StatusOK, v)
 }
