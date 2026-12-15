@@ -1222,12 +1222,14 @@ async function viewOverview(load) {
     setStatus(ov);
     done();
     const hostLoad = overviewLoadPanel();
+    const storage = overviewStoragePanel();
     const kids = [overviewTitle(ov), ...((ov.notices || []).map((n) => notice(n, false)))];
     if (state.update && state.update.available) kids.push(updateNotice(state.update));
     const chart = activityChart(ov) || emptyState('activity', 'Totals unavailable', 'Counts could not be read. Start Sambista as root or check the service, then reload.', null, null);
     kids.push(el('div', { class: 'overview-grid' },
       overviewStats(ov, users),
       hostLoad.root,
+      storage.root,
       el('div', { class: 'insight-grid' },
         panel('Server totals', chart, { flush: true, className: 'insight-panel chart-panel' }),
         topSharesPanel(ov)
@@ -1236,6 +1238,7 @@ async function viewOverview(load) {
     ));
     view.replaceChildren(...kids);
     startOverviewResourcePolling(hostLoad, load);
+    refreshOverviewStorage(storage, load);
   } catch (e) {
     if (e.message !== 'Sign in required') errorView('Overview', e, load);
   }
@@ -1404,6 +1407,182 @@ function setTone(node, tone) {
   if (tone) node.classList.add(tone);
 }
 
+const STORAGE_SERIES = 8;
+
+function storageShare(part, total) {
+  if (!total) return '—';
+  const pct = ((Number(part) || 0) / total) * 100;
+  if (pct > 0 && pct < 1) return '<1%';
+  return Math.round(pct) + '%';
+}
+
+function storageSeries(index) {
+  return 'series-' + (index % STORAGE_SERIES);
+}
+
+function storageLegendRow(name, value, cls, denom, opts) {
+  const o = opts || {};
+  const bad = !!o.error;
+  return el('li', {
+    class: 'storage-row' + (bad ? ' unavailable' : ''),
+    title: o.title || null
+  },
+    el('span', { class: 'storage-swatch ' + (bad ? 'none' : cls), 'aria-hidden': 'true' }),
+    el('span', { class: 'storage-name', text: name }),
+    el('span', { class: 'storage-size', text: bad ? 'Unreadable' : fmtBytes(Number(value) || 0) }),
+    el('span', { class: 'storage-share', text: bad ? '—' : storageShare(value, denom) })
+  );
+}
+
+function storageDonut(segments, usedPercent) {
+  const box = 168, mid = box / 2, radius = 60, width = 20;
+  const circumference = 2 * Math.PI * radius;
+  const svg = document.createElementNS(SVGNS, 'svg');
+  svg.setAttribute('class', 'donut');
+  svg.setAttribute('viewBox', '0 0 ' + box + ' ' + box);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const ring = document.createElementNS(SVGNS, 'g');
+  ring.setAttribute('transform', 'rotate(-90 ' + mid + ' ' + mid + ')');
+  const track = document.createElementNS(SVGNS, 'circle');
+  track.setAttribute('class', 'donut-track');
+  track.setAttribute('cx', String(mid));
+  track.setAttribute('cy', String(mid));
+  track.setAttribute('r', String(radius));
+  track.setAttribute('stroke-width', String(width));
+  ring.append(track);
+  const total = segments.reduce((sum, seg) => sum + seg.value, 0);
+  let offset = 0;
+  segments.forEach((seg) => {
+    const arc = total > 0 ? circumference * (seg.value / total) : 0;
+    const dash = Math.max(arc - 2, Math.min(arc, 1));
+    const slice = document.createElementNS(SVGNS, 'circle');
+    slice.setAttribute('class', 'donut-seg ' + seg.cls);
+    slice.setAttribute('cx', String(mid));
+    slice.setAttribute('cy', String(mid));
+    slice.setAttribute('r', String(radius));
+    slice.setAttribute('stroke-width', String(width));
+    slice.setAttribute('stroke-dasharray', dash + ' ' + (circumference - dash));
+    slice.setAttribute('stroke-dashoffset', String(-offset));
+    const tip = document.createElementNS(SVGNS, 'title');
+    tip.textContent = seg.label + ': ' + fmtBytes(seg.value) + ' (' + storageShare(seg.value, total) + ')';
+    slice.append(tip);
+    ring.append(slice);
+    offset += arc;
+  });
+  svg.append(ring);
+  const center = el('div', { class: 'donut-center', 'aria-hidden': 'true' },
+    el('span', { class: 'donut-value', text: Math.round(Number(usedPercent) || 0) + '%' }),
+    el('span', { class: 'donut-label', text: 'used' })
+  );
+  return el('div', { class: 'storage-chart' }, svg, center);
+}
+
+function storageFilesystem(fs) {
+  const total = Number(fs.total_bytes) || 0;
+  const used = Number(fs.used_bytes) || 0;
+  const free = Number(fs.free_bytes) || 0;
+  const other = Number(fs.other_bytes) || 0;
+  const folders = fs.folders || [];
+  const segments = [];
+  folders.forEach((folder, index) => {
+    const size = Number(folder.used_bytes) || 0;
+    if (!folder.error && size > 0) segments.push({ label: folder.name, value: size, cls: storageSeries(index) });
+  });
+  if (other > 0) segments.push({ label: 'Other used', value: other, cls: 'seg-other' });
+  if (free > 0) segments.push({ label: 'Free', value: free, cls: 'seg-free' });
+  const chartTotal = segments.reduce((sum, seg) => sum + seg.value, 0);
+  const denom = Math.max(total, chartTotal);
+  const rows = folders.map((folder, index) => storageLegendRow(
+    folder.name, Number(folder.used_bytes) || 0, storageSeries(index), denom,
+    { error: folder.error, title: folder.error || folder.path }
+  ));
+  if (other > 0) rows.push(storageLegendRow('Other used', other, 'seg-other', denom, { title: 'Used on this filesystem, outside the listed shares' }));
+  if (free > 0) rows.push(storageLegendRow('Free', free, 'seg-free', denom, { title: 'Space non-root users can still write' }));
+  return el('div', { class: 'storage-fs' },
+    storageDonut(segments, fs.used_percent),
+    el('div', { class: 'storage-detail' },
+      el('dl', { class: 'storage-totals' },
+        el('div', {}, el('dt', { text: 'Used' }), el('dd', { text: fmtBytes(used) })),
+        el('div', {}, el('dt', { text: 'Free' }), el('dd', { text: fmtBytes(free) })),
+        el('div', {}, el('dt', { text: 'Total' }), el('dd', { text: fmtBytes(total) }))
+      ),
+      el('ul', { class: 'storage-legend' }, rows)
+    )
+  );
+}
+
+function renderStorage(refs, data) {
+  refs.sub.textContent = 'Sampled ' + fmtTime(data.sampled_at);
+  const systems = data.filesystems || [];
+  const kids = systems.map(storageFilesystem);
+  if (!systems.length) kids.push(el('p', { class: 'panel-note', text: data.notice || 'No share folders to measure.' }));
+  else if (data.notice) kids.push(el('p', { class: 'storage-note', text: data.notice }));
+  refs.body.replaceChildren(...kids);
+}
+
+function showStorageError(refs, message, retry) {
+  refs.sub.textContent = 'Unavailable';
+  refs.body.replaceChildren(
+    notice(message || 'Disk usage could not be read.', true),
+    btn('Retry', { onClick: retry })
+  );
+}
+
+
+function overviewStoragePanel() {
+  const body = el('div', { class: 'storage-summary' },
+    el('p', { class: 'panel-note', text: 'Measuring storage…' })
+  );
+  const root = panel('Storage', body, { className: 'overview-storage', sub: '—' });
+  return { root, body, sub: root.querySelector('.section-head .sub') };
+}
+
+function overviewStorageTotals(total, used, free) {
+  return el('dl', { class: 'storage-totals' },
+    el('div', {}, el('dt', { text: 'Used' }), el('dd', { text: fmtBytes(used) })),
+    el('div', {}, el('dt', { text: 'Free' }), el('dd', { text: fmtBytes(free) })),
+    el('div', {}, el('dt', { text: 'Total' }), el('dd', { text: fmtBytes(total) }))
+  );
+}
+
+function renderOverviewStorage(refs, data) {
+  const systems = data.filesystems || [];
+  if (!systems.length) {
+    refs.sub.textContent = '—';
+    refs.body.replaceChildren(el('p', { class: 'panel-note', text: data.notice || 'No share folders to measure.' }));
+    return;
+  }
+  let total = 0, used = 0, free = 0;
+  systems.forEach((fs) => {
+    total += Number(fs.total_bytes) || 0;
+    used += Number(fs.used_bytes) || 0;
+    free += Number(fs.free_bytes) || 0;
+  });
+  const segments = [];
+  if (used > 0) segments.push({ label: 'Used', value: used, cls: 'series-0' });
+  if (free > 0) segments.push({ label: 'Free', value: free, cls: 'seg-free' });
+  refs.sub.textContent = 'Sampled ' + fmtTime(data.sampled_at);
+  refs.body.replaceChildren(
+    storageDonut(segments, total > 0 ? (used / total) * 100 : 0),
+    overviewStorageTotals(total, used, free),
+    el('a', { class: 'storage-more', href: '#/monitor' }, 'See folders', icon('arrow-right'))
+  );
+}
+
+async function refreshOverviewStorage(refs, load) {
+  try {
+    const data = await api('/api/disk');
+    if (state.route !== 'overview' || state.load !== load) return;
+    renderOverviewStorage(refs, data);
+  } catch (e) {
+    if (e.message === 'Sign in required') return;
+    if (state.route !== 'overview' || state.load !== load) return;
+    refs.sub.textContent = 'Unavailable';
+    refs.body.replaceChildren(el('p', { class: 'panel-note', text: 'Storage could not be read.' }));
+  }
+}
+
 function monitorCard(label) {
   const value = el('span', { class: 'stat-value', text: '—' });
   const note = el('span', { class: 'stat-note', text: '' });
@@ -1475,11 +1654,17 @@ function buildMonitorPage(data, refresh) {
   });
   const sub = processPanel.querySelector('.section-head .sub');
   const scroller = processPanel.querySelector('.table-scroll');
+  const storageBody = el('div', { class: 'storage-body' },
+    el('p', { class: 'panel-note', text: 'Measuring share folders…' })
+  );
+  const storagePanel = panel('Storage', storageBody, { className: 'monitor-storage', sub: '—' });
+  const storageSub = storagePanel.querySelector('.section-head .sub');
   return {
     head,
-    body: el('div', { class: 'overview-grid monitor-grid' }, stats, tempPanel, processPanel),
+    body: el('div', { class: 'overview-grid monitor-grid' }, stats, storagePanel, tempPanel, processPanel),
     cards: { cpu, memory, load, temperature },
-    tempGrid, tempSub, tbody, sub, scroller, uptime
+    tempGrid, tempSub, tbody, sub, scroller, uptime,
+    storage: { body: storageBody, sub: storageSub }
   };
 }
 
@@ -1537,6 +1722,34 @@ function viewMonitor(load) {
   loading('Resource monitor');
   let refs = null;
   let busy = false;
+  let storageBusy = false;
+  let storageData = null;
+  let storageFailure = null;
+
+  async function refreshStorage() {
+    if (storageBusy || state.route !== 'monitor' || state.load !== load) return;
+    storageBusy = true;
+    if (refs) {
+      refs.storage.sub.textContent = 'Scanning…';
+      refs.storage.body.setAttribute('aria-busy', 'true');
+    }
+    try {
+      const data = await api('/api/disk');
+      if (state.route !== 'monitor' || state.load !== load) return;
+      storageData = data;
+      storageFailure = null;
+      if (refs) renderStorage(refs.storage, data);
+    } catch (e) {
+      if (e.message === 'Sign in required') return;
+      if (state.route !== 'monitor' || state.load !== load) return;
+      storageData = null;
+      storageFailure = e;
+      if (refs) showStorageError(refs.storage, e.message, refreshStorage);
+    } finally {
+      storageBusy = false;
+      if (refs) refs.storage.body.removeAttribute('aria-busy');
+    }
+  }
 
   async function refresh() {
     if (busy || document.hidden || state.route !== 'monitor' || state.load !== load) return;
@@ -1554,8 +1767,11 @@ function viewMonitor(load) {
       }
       done();
       if (!refs) {
-        refs = buildMonitorPage(data, refresh);
+        refs = buildMonitorPage(data, refreshAll);
         view.replaceChildren(refs.head, refs.body);
+        if (storageData) renderStorage(refs.storage, storageData);
+        else if (storageFailure) showStorageError(refs.storage, storageFailure.message, refreshStorage);
+        else if (!storageBusy) refreshStorage();
       }
       updateMonitorPage(refs, data);
     } catch (e) {
@@ -1570,7 +1786,13 @@ function viewMonitor(load) {
     }
   }
 
+  function refreshAll() {
+    refresh();
+    refreshStorage();
+  }
+
   refresh();
+  refreshStorage();
   resourceTimer = setInterval(refresh, MONITOR_POLL_MS);
 }
 
