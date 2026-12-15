@@ -52,6 +52,7 @@ func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
 	mux.HandleFunc("PUT /api/shares/{name}", s.guard(s.handleUpdateShare))
 	mux.HandleFunc("DELETE /api/shares/{name}", s.guard(s.handleDeleteShare))
 	mux.HandleFunc("GET /api/users", s.guard(s.handleUsers))
+	mux.HandleFunc("GET /api/groups", s.guard(s.handleGroups))
 	mux.HandleFunc("POST /api/users", s.guard(s.handleCreateUser))
 	mux.HandleFunc("POST /api/users/{name}/password", s.guard(s.handlePassword))
 	mux.HandleFunc("POST /api/users/{name}/disable", s.guard(s.handleEnabled(false)))
@@ -218,6 +219,15 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
+	groups, err := s.mgr.Groups(r.Context())
+	if err != nil {
+		fail(w, http.StatusInternalServerError, sanitizeError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
