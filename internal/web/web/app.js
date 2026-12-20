@@ -24,6 +24,7 @@ const BACKUP_RUNNING_POLL_MS = 1000;
 const BACKUP_RETRY_MS = 5000;
 const BACKUP_KICK_MS = 250;
 let backupEpoch = 0;
+let backupRevision = 0;
 const SEARCH_PAGES = [
   { label: 'Overview', hint: 'Host load, service, shares and activity', icon: 'overview', kind: 'Page', route: 'overview' },
   { label: 'Shares', hint: 'Folders shared on the network', icon: 'folder', kind: 'Page', route: 'shares' },
@@ -999,11 +1000,14 @@ async function pollBackup() {
   if (state.backupFetching) { state.backupPollAgain = true; return; }
   state.backupFetching = true;
   const epoch = backupEpoch;
+  const revision = backupRevision;
   let nextDelay = null;
   let halt = false;
+  let stale = false;
   try {
     const res = await api('/api/backup-jobs/current');
     if (epoch !== backupEpoch || !state.session || !state.session.authenticated) return;
+    if (revision !== backupRevision) { stale = true; return; }
     const job = res.job || null;
     const prev = state.backup;
     state.backup = job;
@@ -1026,6 +1030,10 @@ async function pollBackup() {
       if (again && state.session && state.session.authenticated && !document.hidden) scheduleBackupPoll(BACKUP_KICK_MS);
       return;
     }
+    if (stale) {
+      if (again && state.session && state.session.authenticated && !document.hidden) scheduleBackupPoll(BACKUP_KICK_MS);
+      return;
+    }
     if (halt || !state.session || !state.session.authenticated || document.hidden) return;
     if (nextDelay !== null) scheduleBackupPoll(nextDelay);
     else {
@@ -1040,9 +1048,10 @@ async function startShareBackup(share, destination) {
     const res = await api('/api/shares/' + encodeURIComponent(share.name) + '/backup', {
       method: 'POST', json: { destination: destination }
     });
+    backupRevision += 1;
     state.backup = res.job || null;
     syncBackupUI();
-    scheduleBackupPoll(250);
+    scheduleBackupPoll(BACKUP_KICK_MS);
   } catch (e) {
     toast(e.message, true);
   }
@@ -1168,7 +1177,7 @@ function confirmCancelBackup() {
       await api('/api/backup-jobs/current/cancel', { method: 'POST', json: {} });
       closeModal();
       toast('Cancelling backup…');
-      scheduleBackupPoll(250);
+      scheduleBackupPoll(BACKUP_KICK_MS);
     }
   });
   state.backupDialog = null;
