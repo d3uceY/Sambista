@@ -20,6 +20,10 @@ const state = { route: 'overview', load: 0, session: null, overview: null, updat
 const RESOURCE_POLL_MS = 4000;
 const MONITOR_POLL_MS = 4000;
 let resourceTimer = null;
+const BACKUP_RUNNING_POLL_MS = 1000;
+const BACKUP_RETRY_MS = 5000;
+const BACKUP_KICK_MS = 250;
+let backupEpoch = 0;
 const SEARCH_PAGES = [
   { label: 'Overview', hint: 'Host load, service, shares and activity', icon: 'overview', kind: 'Page', route: 'overview' },
   { label: 'Shares', hint: 'Folders shared on the network', icon: 'folder', kind: 'Page', route: 'shares' },
@@ -968,24 +972,42 @@ function syncBackupUI() {
 function stopBackupPolling() {
   clearTimeout(state.backupTimer);
   state.backupTimer = null;
+  state.backupPollAgain = false;
+  backupEpoch += 1;
 }
 
 function scheduleBackupPoll(delay) {
   clearTimeout(state.backupTimer);
+  state.backupTimer = null;
+  if (!state.session || !state.session.authenticated || document.hidden) return;
   state.backupTimer = setTimeout(() => { state.backupTimer = null; pollBackup(); }, delay);
 }
 
+function backupIsRunning() {
+  return !!(state.backup && state.backup.state === 'running');
+}
+
+function refreshBackupOnEntry() {
+  if (!state.session || !state.session.authenticated || document.hidden) return;
+  clearTimeout(state.backupTimer);
+  state.backupTimer = null;
+  pollBackup();
+}
+
 async function pollBackup() {
-  if (!state.session || !state.session.authenticated) return;
+  if (!state.session || !state.session.authenticated || document.hidden) return;
   if (state.backupFetching) { state.backupPollAgain = true; return; }
   state.backupFetching = true;
-  let delay = 5000;
+  const epoch = backupEpoch;
+  let nextDelay = null;
+  let halt = false;
   try {
     const res = await api('/api/backup-jobs/current');
+    if (epoch !== backupEpoch || !state.session || !state.session.authenticated) return;
     const job = res.job || null;
     const prev = state.backup;
     state.backup = job;
-    if (job && job.state === 'running') delay = 1000;
+    if (job && job.state === 'running') nextDelay = BACKUP_RUNNING_POLL_MS;
     if (prev && job && prev.id === job.id && prev.state === 'running' && job.state !== 'running') {
       if (job.state === 'completed') toast(job.share + ' backed up');
       else if (job.state === 'failed') toast('Backup failed', true);
@@ -993,17 +1015,24 @@ async function pollBackup() {
     }
     syncBackupUI();
   } catch (e) {
-    if (e.message === 'Sign in required') return;
+    if (e.message === 'Sign in required') halt = true;
+    else if (epoch === backupEpoch && backupIsRunning()) nextDelay = BACKUP_RETRY_MS;
   } finally {
     state.backupFetching = false;
-    if (state.backupPollAgain) { state.backupPollAgain = false; delay = Math.min(delay, 250); }
-    if (state.session && state.session.authenticated) scheduleBackupPoll(delay);
+    const again = state.backupPollAgain;
+    state.backupPollAgain = false;
+    if (again) nextDelay = BACKUP_KICK_MS;
+    if (epoch !== backupEpoch) {
+      if (again && state.session && state.session.authenticated && !document.hidden) scheduleBackupPoll(BACKUP_KICK_MS);
+      return;
+    }
+    if (halt || !state.session || !state.session.authenticated || document.hidden) return;
+    if (nextDelay !== null) scheduleBackupPoll(nextDelay);
+    else {
+      clearTimeout(state.backupTimer);
+      state.backupTimer = null;
+    }
   }
-}
-
-function startBackupPolling() {
-  stopBackupPolling();
-  pollBackup();
 }
 
 async function startShareBackup(share, destination) {
@@ -1510,7 +1539,7 @@ async function boot() {
     if (e.message === 'Sign in required') return;
   }
   renderRoute();
-  startBackupPolling();
+  refreshBackupOnEntry();
 }
 
 /* Overview */
@@ -3811,7 +3840,21 @@ document.addEventListener('keydown', (e) => {
     closeProfile(menuWasOpen);
   }
 });
-window.addEventListener('hashchange', () => { if (!app.hidden) renderRoute(); });
+window.addEventListener('hashchange', () => {
+  if (!app.hidden) {
+    renderRoute();
+    refreshBackupOnEntry();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (!state.session || !state.session.authenticated) return;
+  if (document.hidden) {
+    clearTimeout(state.backupTimer);
+    state.backupTimer = null;
+    return;
+  }
+  refreshBackupOnEntry();
+});
 modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
 
 (async function init() {

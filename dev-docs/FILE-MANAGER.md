@@ -73,7 +73,7 @@ Progress is updated through the job mutex, not by reading the copying files. `by
 
 - `#file-modal` is a second native `<dialog>`. It sits above the share form's `#modal`, so closing the picker returns to the form with its values intact.
 - The picker fetches disks once on open and one directory per click. Its breadcrumb, Back, disks, rows and new-folder Create call the same list/mkdir APIs.
-- `state.backup` polls `/api/backup-jobs/current`: 1s while running, 5s otherwise; a start or cancel triggers a short poll. A poll already in flight queues one immediate refresh.
+- `state.backup` is event-driven: one `GET /api/backup-jobs/current` runs after sign-in/boot, on a hash route change and when the tab becomes visible. Only a `running` snapshot starts a 1s poll; completed, failed, cancelled, null or an auth error leaves no timer. Starting a backup or confirming a cancel schedules a 250ms check. A call while a fetch is in flight queues one follow-up; hidden tabs pause and resume with one fresh check; responses from a previous login are ignored. No 5s idle heartbeat exists.
 - `syncBackupUI` renders the desktop chip, mobile strip, Shares banner and each Backup cell from one snapshot. Running a job disables other rows' Back up buttons. Completed shows `Backed up …` and Back up again; failed shows Failed and Try again.
 - Backup in progress dialog has Hide (dialog only), Cancel backup → confirmation, live stats. Completed and failed dialogs offer Done / Back up again or Choose another folder.
 - Share path initial picker location: current input, else `/`. Backup picker starts at the previous job's destination, else `/`.
