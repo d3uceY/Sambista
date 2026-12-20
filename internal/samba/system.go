@@ -124,6 +124,7 @@ type System struct {
 	Validator        func(string) ([]string, error)
 	resources        resourceSampler
 	summaryResources resourceSampler
+	backups          backupStore
 }
 
 func NewSystem(configPath, dataDir string) *System {

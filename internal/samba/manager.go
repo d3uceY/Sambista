@@ -19,6 +19,12 @@ type Manager interface {
 	Resources(context.Context) (ResourceView, error)
 	ResourcesSummary(context.Context) (ResourceView, error)
 	DiskUsage(context.Context) (DiskView, error)
+	MountedDisks(context.Context) (MountedDisksView, error)
+	Browse(context.Context, string) (DirectoryView, error)
+	MakeDirectory(context.Context, string, string) (string, error)
+	StartBackup(context.Context, string, string) (BackupJob, error)
+	BackupStatus(context.Context) (BackupStatusView, error)
+	CancelBackup(context.Context) error
 	TestConfig(context.Context) (ConfigCheck, error)
 	Reload(context.Context) error
 	Restart(context.Context) error

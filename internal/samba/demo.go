@@ -11,22 +11,27 @@ import (
 
 // Demo serves sample data for screenshots and for trying the UI without Samba.
 type Demo struct {
-	mu            sync.Mutex
-	shares        []Share
-	users         []User
-	sessions      []Session
-	open          int
-	locks         int
-	boot          bool
-	backups       []Backup
-	resourceTicks uint64
-	created       time.Time
+	mu             sync.Mutex
+	shares         []Share
+	users          []User
+	sessions       []Session
+	open           int
+	locks          int
+	boot           bool
+	backups        []Backup
+	resourceTicks  uint64
+	created        time.Time
+	fs             *demoFS
+	shareBackup    backupStore
+	backupDuration time.Duration
 }
 
 func NewDemo() *Demo {
 	now := time.Now()
 	return &Demo{
-		created: now,
+		created:        now,
+		fs:             newDemoFS(),
+		backupDuration: 12 * time.Second,
 		shares: []Share{
 			{Name: "NAS", Path: "/srv/nas", Comment: "Home NAS storage", Browseable: true, ReadOnly: false, ValidUsers: "deuce", CreateMask: "0664", DirectoryMask: "0775", Folder: FolderInfo{Exists: true, Owner: "deuce", Group: "deuce", Mode: "0755"}},
 			{Name: "Documents", Path: "/srv/documents", Comment: "Team documents", Browseable: true, ReadOnly: false, ValidUsers: "@staff", WriteList: "@staff", CreateMask: "0660", DirectoryMask: "0770", Folder: FolderInfo{Exists: true, Owner: "deuce", Group: "staff", Mode: "0770"}},
@@ -92,6 +97,7 @@ func (d *Demo) CreateShare(_ context.Context, in ShareInput) ([]string, error) {
 		WriteList: in.WriteList, CreateMask: in.CreateMask, DirectoryMask: in.DirectoryMask, ForceGroup: in.ForceGroup,
 		Folder: FolderInfo{Exists: true, Owner: owner, Group: group, Mode: mode},
 	})
+	d.fs.ensureDir(in.Path)
 	return nil, nil
 }
 
