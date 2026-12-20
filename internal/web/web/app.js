@@ -2689,9 +2689,14 @@ function openNDialog(opts) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const submit = form.querySelector('button[type="submit"]');
+    const submitLabel = submit ? submit.querySelector('span') : null;
     const err = form.querySelector('.form-error');
     if (err) err.hidden = true;
-    if (submit) { submit.disabled = true; submit.dataset.label = submit.textContent; submit.textContent = busyLabel; }
+    if (submit) {
+      submit.disabled = true;
+      submit.dataset.label = submitLabel ? submitLabel.textContent : submit.textContent;
+      if (submitLabel) submitLabel.textContent = busyLabel; else submit.textContent = busyLabel;
+    }
     try {
       await opts.onSubmit(form);
     } catch (ex) {
@@ -2699,7 +2704,10 @@ function openNDialog(opts) {
         if (err) { err.textContent = ex.message; err.hidden = false; }
         else toast(ex.message, true);
       }
-      if (submit) { submit.disabled = false; submit.textContent = submit.dataset.label || 'Save'; }
+      if (submit) {
+        submit.disabled = false;
+        if (submitLabel) submitLabel.textContent = submit.dataset.label || 'Save'; else submit.textContent = submit.dataset.label || 'Save';
+      }
     }
   });
   modal.append(form);
@@ -2972,7 +2980,10 @@ function placePopover(trigger, menu, minWidth) {
   menu.style.left = Math.max(pad, Math.min(rect.left, window.innerWidth - width - pad)) + 'px';
   menu.style.top = (rect.bottom + gap) + 'px';
   const placed = menu.getBoundingClientRect();
-  if (placed.bottom > window.innerHeight - pad) {
+  const dialog = trigger.closest('dialog.ndlg');
+  const footer = dialog ? dialog.querySelector('.ndlg-footer') : null;
+  const bottomLimit = footer ? footer.getBoundingClientRect().top - pad : window.innerHeight - pad;
+  if (placed.bottom > bottomLimit) {
     menu.style.top = Math.max(pad, rect.top - gap - placed.height) + 'px';
   }
 }
@@ -3395,6 +3406,7 @@ function openShareForm(share) {
       renderRoute();
     }
   });
+  if (editing) path.focus();
 
   shareDirectory().then((result) => {
     valid.setDirectory(result);
@@ -3410,10 +3422,13 @@ function confirmDeleteShare(share) {
     size: 'confirm', kicker: 'Shares', title: 'Delete share?',
     subtitle: share.comment ? share.name + ' · ' + share.comment : share.name,
     icon: 'trash', tone: 'negative',
-    body: ndlgEffectPanel([
-      ndlgEffect('bad', 'trash', 'Removes', 'the share entry from smb.conf.'),
-      ndlgEffect('good', 'circle-check', 'Keeps', (share.path || 'The folder') + ' and its files on disk.')
-    ]),
+    body: [
+      el('p', { class: 'ndlg-text' }, el('strong', { text: share.name }), ' will be removed from Samba. The folder itself stays on disk.'),
+      ndlgEffectPanel([
+        ndlgEffect('bad', 'trash', 'Removes', 'the share entry from smb.conf.'),
+        ndlgEffect('good', 'circle-check', 'Keeps', (share.path || 'The folder') + ' and its files on disk.')
+      ])
+    ],
     busyLabel: 'Deleting',
     actions: [btn('Cancel', { quiet: true, onClick: closeModal }), ndlgSubmit('Delete share', 'danger')],
     onSubmit: async () => {
@@ -3439,6 +3454,7 @@ function openUserForm() {
   openNDialog({
     size: 'form', kicker: 'Users', title: 'Add user', subtitle: 'A Linux account with Samba access.',
     icon: 'user-plus', tone: 'accent', body, busyLabel: 'Adding',
+    footerInfo: 'Samba sign-in is available after the user is added.',
     actions: [btn('Cancel', { quiet: true, onClick: closeModal }), ndlgSubmit('Add user', 'primary')],
     onSubmit: async (form) => {
       const fd = new FormData(form);
