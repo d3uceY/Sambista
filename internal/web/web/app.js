@@ -5,6 +5,7 @@ const view = $('#view');
 const app = $('#app');
 const login = $('#login');
 const modal = $('#modal');
+const fileModal = $('#file-modal');
 const toastEl = $('#toast');
 const rail = $('#rail');
 const mobileNav = window.matchMedia('(max-width: 1000px)');
@@ -13,7 +14,9 @@ const searchInput = $('#search');
 const searchResults = $('#search-results');
 const profileBtn = $('#profile');
 const profileMenu = $('#profile-menu');
-const state = { route: 'overview', load: 0, session: null, overview: null, update: null, updateLoading: false, searchShares: null, searchSharesError: false };
+const backupWrap = $('#backup-chip-wrap');
+const backupStrip = $('#backup-strip');
+const state = { route: 'overview', load: 0, session: null, overview: null, update: null, updateLoading: false, searchShares: null, searchSharesError: false, backup: null, backupTimer: null, backupFetching: false, backupPollAgain: false, backupDialog: null, shareView: null, filePicker: null };
 const RESOURCE_POLL_MS = 4000;
 const MONITOR_POLL_MS = 4000;
 let resourceTimer = null;
@@ -416,21 +419,33 @@ async function showAlerts() {
   const updateError = !demoMode && !!(state.update && state.update.error);
   const body = el('div', {});
   if (items.length) {
-    body.append(el('ul', { class: 'alert-list' }, items.map((item) => el('li', {},
-      icon('alert'),
-      el('div', {}, el('span', { text: item.title }), item.detail ? el('small', { text: item.detail }) : null)
-    ))));
-  } else if (updateUnknown) {
-    body.append(el('p', { class: 'panel-note', text: 'Service and config look healthy. Update status is still being checked.' }));
-  } else if (updateError) {
-    body.append(el('p', { class: 'panel-note', text: 'Service and config look healthy. Update status could not be checked.' }));
+    const list = el('div', { class: 'ndlg-alerts' }, items.map((item) => {
+      const detail = item.detail || '';
+      const tone = detail === 'Update' ? 'accent' : (detail === 'Service' || detail === 'Config' ? 'negative' : 'warning');
+      return el('div', { class: 'ndlg-alert', dataset: { tone } },
+        el('span', { class: 'ndlg-alert-icon' }, icon(detail === 'Update' ? 'download' : 'alert')),
+        el('div', { class: 'ndlg-alert-copy' },
+          el('strong', { text: item.title }),
+          detail ? el('small', { text: detail }) : null));
+    }));
+    body.append(list, el('p', { class: 'ndlg-footnote' }, icon('info'), el('span', { text: 'Checked at ' + fmtTime(state.overview.checked_at) })));
   } else {
-    body.append(el('p', { class: 'panel-note', text: 'Service and config look healthy.' }));
+    let text = 'Service and config look healthy.';
+    if (updateUnknown) text = 'Service and config look healthy. Update status is still being checked.';
+    else if (updateError) text = 'Service and config look healthy. Update status could not be checked.';
+    body.append(emptyState('circle-check', 'All clear', text));
   }
-  if (items.length && updateUnknown) body.append(el('p', { class: 'update-status', text: 'Update status is still being checked.' }));
-  if (items.length && updateError) body.append(el('p', { class: 'update-status', text: 'Update status could not be checked.' }));
-  const subtitle = !items.length ? 'Nothing needs attention' : (items.length === 1 ? '1 item needs attention' : items.length + ' items need attention');
-  openInfo('Alerts', subtitle, body);
+  if (items.length && updateUnknown) body.append(el('p', { class: 'ndlg-footnote' }, icon('info'), el('span', { text: 'Update status is still being checked.' })));
+  if (items.length && updateError) body.append(el('p', { class: 'ndlg-footnote' }, icon('info'), el('span', { text: 'Update status could not be checked.' })));
+  const subtitle = !items.length ? 'Nothing needs attention.' : (items.length === 1 ? '1 item needs attention.' : items.length + ' items need attention.');
+  openNDialog({
+    size: items.length ? 'form' : 'empty',
+    kicker: 'System', title: 'Alerts', subtitle,
+    icon: items.length ? 'bell' : 'circle-check',
+    tone: items.length ? 'accent' : 'positive',
+    body,
+    actions: [btn('Close', { quiet: true, onClick: closeModal })]
+  });
 }
 
 function syncRail() {
@@ -617,25 +632,31 @@ function openUpdateDialog(u) {
     return;
   }
   const current = u.current || (state.session && state.session.version) || 'unknown';
-  const status = el('p', { class: 'update-status', role: 'status', hidden: true });
-  const body = el('div', {},
-    el('div', { class: 'update-route' },
-      el('a', { class: 'version-link', href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, 'v' + current),
-      icon('arrow-right'),
-      el('a', { class: 'version-link', href: u.release_url || RELEASES_URL, target: '_blank', rel: 'noopener noreferrer' }, 'v' + u.latest)
+  const status = el('p', { class: 'ndlg-progress-status', role: 'status', hidden: true });
+  const versionLink = (label, href) => el('a', { class: 'version-link', href, target: '_blank', rel: 'noopener noreferrer', text: label });
+  const body = el('div', { class: 'ndlg-update' },
+    el('div', { class: 'ndlg-versions' },
+      el('div', { class: 'ndlg-version' }, el('span', { text: 'Installed' }), el('strong', {}, versionLink('v' + current, REPO_URL))),
+      el('span', { class: 'ndlg-version-arrow' }, icon('arrow-right')),
+      el('div', { class: 'ndlg-version next' }, el('span', { text: 'Latest' }), el('strong', {}, versionLink('v' + u.latest, u.release_url || RELEASES_URL)))
     ),
-    el('p', { class: 'panel-note update-note', text: 'Downloads from GitHub and checks the SHA-256 before replacing the binary.' }),
-    el('p', { class: 'panel-note update-note', text: 'Samba keeps running. Sambista restarts and the page reconnects.' }),
-    status,
-    el('p', { class: 'form-error', role: 'alert', hidden: true })
+    el('div', { class: 'ndlg-steps' },
+      el('div', { class: 'ndlg-step' }, el('span', { class: 'ndlg-step-no', text: '01' }),
+        el('div', {}, el('strong', { text: 'Download' }), el('small', { text: 'The GitHub release archive for this server.' }))),
+      el('div', { class: 'ndlg-step' }, el('span', { class: 'ndlg-step-no', text: '02' }),
+        el('div', {}, el('strong', { text: 'Verify' }), el('small', { text: 'Check its SHA-256 against checksums.txt.' }))),
+      el('div', { class: 'ndlg-step' }, el('span', { class: 'ndlg-step-no', text: '03' }),
+        el('div', {}, el('strong', { text: 'Install and restart' }), el('small', { text: 'Replace the binary, then reconnect to the new version.' })))
+    ),
+    el('p', { class: 'ndlg-note' }, icon('info'), el('span', { text: 'Samba keeps running. Sambista restarts and the page reconnects.' })),
+    status
   );
-  openDialog({
-    title: 'Install update',
-    busyLabel: 'Installing',
-    body,
+  openNDialog({
+    size: 'form', kicker: 'Update', title: 'Install update', subtitle: 'Sambista v' + current + ' → v' + u.latest,
+    icon: 'download', tone: 'accent', body, busyLabel: 'Installing', footerInfo: 'SHA-256 checked before install.',
     actions: [
-      btn('Cancel', { onClick: closeModal }),
-      el('button', { class: 'btn btn-primary', type: 'submit', text: 'Install update' })
+      btn('Cancel', { quiet: true, onClick: closeModal }),
+      ndlgSubmit('Install update', 'primary', 'download')
     ],
     onSubmit: async () => {
       status.hidden = false;
@@ -683,10 +704,17 @@ async function waitForVersion(version) {
 
 function showLogin() {
   if (modal.open) closeModal();
+  if (fileModal.open) closeFileDialog();
   closeNav();
   closeSearch();
   closeProfile();
   stopResourcePolling();
+  stopBackupPolling();
+  state.backup = null;
+  state.backupDialog = null;
+  state.shareView = null;
+  if (state.session) state.session.authenticated = false;
+  syncBackupUI();
   state.update = null;
   state.updateLoading = false;
   state.searchShares = null;
@@ -727,6 +755,698 @@ async function api(path, opts) {
   if (!res.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
+
+/* Share backups */
+function isWithinPath(child, parent) {
+  const c = String(child || '/').replace(/\/+$/, '') || '/';
+  const p = String(parent || '/').replace(/\/+$/, '') || '/';
+  if (p === '/') return true;
+  return c === p || c.indexOf(p + '/') === 0;
+}
+
+function joinFsPath(parent, name) {
+  return (parent === '/' ? '' : String(parent).replace(/\/+$/, '')) + '/' + name;
+}
+
+function fsParent(path) {
+  const p = String(path || '/');
+  if (p === '/' || !p) return '';
+  const i = p.lastIndexOf('/');
+  return i <= 0 ? '/' : p.slice(0, i);
+}
+
+function fsCrumbs(path) {
+  const parts = String(path || '/').split('/').filter(Boolean);
+  const out = [{ label: '/', path: '/' }];
+  let cur = '';
+  parts.forEach((part) => { cur += '/' + part; out.push({ label: part, path: cur }); });
+  return out;
+}
+
+function backupPercent(job) {
+  if (!job || !job.bytes_total || job.bytes_total <= 0) return null;
+  return Math.max(0, Math.min(100, Math.floor((Number(job.bytes_done) || 0) / job.bytes_total * 100)));
+}
+
+function backupLabel(job) {
+  if (job.state === 'completed') return job.share + ' backed up';
+  if (job.state === 'failed') return job.share + ' backup failed';
+  if (job.phase === 'cancelling') return 'Cancelling backup';
+  if (job.phase === 'preparing') return 'Preparing ' + job.share;
+  return 'Backing up ' + job.share;
+}
+
+function backupIcon(job) {
+  if (job.state === 'completed') return icon('circle-check');
+  if (job.state === 'failed') return icon('alert');
+  const node = icon('loader');
+  if (job.phase !== 'cancelling') node.classList.add('spin');
+  return node;
+}
+
+function backupDurationText(job) {
+  const start = Date.parse(job.started_at || '');
+  const end = job.finished_at ? Date.parse(job.finished_at) : Date.now();
+  if (isNaN(start) || isNaN(end)) return '—';
+  const sec = Math.max(0, Math.round((end - start) / 1000));
+  if (sec < 60) return sec + ' s';
+  return Math.floor(sec / 60) + ' min ' + (sec % 60) + ' s';
+}
+
+function backupRemainingText(job) {
+  if (!job.bytes_total || !job.bytes_done) return 'Calculating…';
+  const start = Date.parse(job.started_at || '');
+  const elapsed = (Date.now() - start) / 1000;
+  if (isNaN(start) || elapsed <= 0) return 'Calculating…';
+  const rate = job.bytes_done / elapsed;
+  if (!isFinite(rate) || rate <= 0) return 'Calculating…';
+  const rest = Math.max(0, (job.bytes_total - job.bytes_done) / rate);
+  return rest < 60 ? 'about 1 min left' : 'about ' + Math.ceil(rest / 60) + ' min left';
+}
+
+function backupBannerDetail(job) {
+  if (job.state === 'running') {
+    if (job.phase === 'cancelling') return 'Stopping the backup and removing the partial copy.';
+    if (job.phase === 'preparing' || !job.bytes_total) return 'Scanning files to size the backup…';
+    return fmtBytes(job.bytes_done) + ' of ' + fmtBytes(job.bytes_total) + ' · ' + backupRemainingText(job);
+  }
+  if (job.state === 'completed') return fmtBytes(job.bytes_total) + ' stored in ' + (job.target || job.destination) + ' · ' + backupDurationText(job);
+  if (job.state === 'failed') return job.error || 'The backup did not finish.';
+  return '';
+}
+
+function backupDetailLine(job) {
+  if (job.state === 'running') {
+    if (job.phase === 'cancelling') return 'Stopping the backup…';
+    if (job.phase === 'preparing' || !job.bytes_total) return 'Scanning files…';
+    return fmtBytes(job.bytes_done) + ' of ' + fmtBytes(job.bytes_total) + ' copied';
+  }
+  return backupBannerDetail(job);
+}
+
+function backupProgressBar(job, cls) {
+  const bar = el('span', { class: cls });
+  const fill = el('span');
+  const pct = backupPercent(job);
+  fill.style.width = (pct == null ? 0 : pct) + '%';
+  bar.append(fill);
+  return { bar, fill };
+}
+
+function buildBackupIndicator(job, mobile) {
+  const stateClass = job.state === 'completed' ? 'completed' : job.state === 'failed' ? 'failed' : 'running';
+  const cls = mobile ? 'backup-strip-btn' : 'backup-chip';
+  const node = el('button', {
+    class: cls, type: 'button', 'aria-label': backupLabel(job) + (backupPercent(job) == null ? '' : ', ' + backupPercent(job) + '%'),
+    title: 'View backup details', onClick: openBackupDetail
+  });
+  node.dataset.state = stateClass;
+  node.append(backupIcon(job), el('span', { class: mobile ? 'backup-strip-label' : 'backup-chip-label', text: backupLabel(job) }));
+  const pct = backupPercent(job);
+  if (job.state === 'running' && pct != null) {
+    node.append(el('span', { class: mobile ? 'backup-strip-pct' : 'backup-chip-pct', text: pct + '%' }));
+  }
+  if (job.state === 'running') {
+    const progress = backupProgressBar(job, mobile ? 'backup-strip-bar' : 'backup-chip-bar');
+    node.append(progress.bar);
+  }
+  return node;
+}
+
+function buildBackupBanner(job) {
+  const stateClass = job.state === 'completed' ? 'completed' : job.state === 'failed' ? 'failed' : 'running';
+  const banner = el('div', { class: 'backup-banner' });
+  banner.dataset.state = stateClass;
+  const copy = el('div', { class: 'backup-banner-copy' });
+  const top = el('div', { class: 'backup-banner-top' }, el('h2', { text: backupLabel(job) }));
+  const pct = backupPercent(job);
+  if (job.state === 'running' && pct != null) top.append(el('span', { class: 'backup-banner-pct', text: pct + '%' }));
+  copy.append(top, el('p', { text: backupBannerDetail(job) }));
+  if (job.state === 'running') copy.append(backupProgressBar(job, 'backup-bar').bar);
+  banner.append(el('span', { class: 'backup-banner-icon' }, backupIcon(job)), copy,
+    el('div', { class: 'backup-banner-actions' }, btn('View details', { quiet: true, small: true, onClick: openBackupDetail })));
+  return banner;
+}
+
+function buildBackupCancelledNotice(job) {
+  return el('div', { class: 'notice backup-cancelled' }, icon('info'),
+    el('div', {}, el('strong', { text: 'Backup cancelled' }),
+      el('p', { class: 'panel-note', text: 'No backup was saved. ' + job.share + ' is unchanged.' })));
+}
+
+function syncShareBackupUI() {
+  const sv = state.shareView;
+  if (!sv || state.route !== 'shares' || sv.load !== state.load) return;
+  const job = state.backup;
+  let banner = null;
+  if (job && job.state !== 'cancelled') banner = buildBackupBanner(job);
+  else if (job && job.state === 'cancelled') banner = buildBackupCancelledNotice(job);
+  sv.bannerHost.replaceChildren.apply(sv.bannerHost, banner ? [banner] : []);
+  const running = !!(job && job.state === 'running');
+  sv.backupCells.forEach((cell, name) => {
+    const share = sv.shares.find((s) => s.name === name);
+    if (!share) return;
+    const same = !!(job && job.share === share.name);
+    let content;
+    if (same && job.state === 'running') {
+      const pct = backupPercent(job);
+      const preparing = job.phase === 'preparing' || !job.bytes_total;
+      const progress = backupProgressBar(job, 'backup-bar');
+      content = el('button', {
+        class: 'row-progress' + (preparing ? ' is-preparing' : ''), type: 'button',
+        'aria-label': backupLabel(job) + (pct == null ? '' : ', ' + pct + '%') + '. View backup details.',
+        onClick: openBackupDetail
+      },
+        el('span', { class: 'row-progress-head' },
+          el('span', { text: job.phase === 'preparing' ? 'Preparing…' : job.phase === 'cancelling' ? 'Cancelling…' : 'Backing up' }),
+          pct == null ? null : el('strong', { text: pct + '%' })),
+        progress.bar,
+        el('span', { class: 'row-progress-meta', text: preparing ? 'Scanning files' : fmtBytes(job.bytes_done) + ' of ' + fmtBytes(job.bytes_total) })
+      );
+    } else if (same && job.state === 'completed') {
+      content = el('div', { class: 'backup-cell-stack' },
+        el('span', { class: 'backup-cell-status' }, icon('circle-check'), 'Backed up ' + timeAgo(job.finished_at)),
+        btn('Back up again', { small: true, onClick: () => openBackupPicker(share) })
+      );
+    } else if (same && job.state === 'failed') {
+      content = el('div', { class: 'backup-cell-stack' },
+        el('span', { class: 'backup-cell-status failed', title: job.error || '', text: 'Failed' }),
+        btn('Try again', { small: true, onClick: () => openBackupPicker(share) })
+      );
+    } else {
+      const disabled = running;
+      content = btn('Back up', {
+        small: true, icon: 'archive', disabled: disabled,
+        title: disabled ? 'Another backup is running' : 'Back up ' + share.name,
+        onClick: disabled ? null : () => openBackupPicker(share)
+      });
+    }
+    cell.replaceChildren(content);
+  });
+}
+
+function syncBackupUI() {
+  const job = state.backup;
+  const show = !!(job && job.state !== 'cancelled');
+  backupWrap.hidden = !show;
+  backupStrip.hidden = !show;
+  if (show) {
+    backupWrap.replaceChildren(buildBackupIndicator(job, false));
+    backupStrip.replaceChildren(buildBackupIndicator(job, true));
+  } else {
+    backupWrap.replaceChildren();
+    backupStrip.replaceChildren();
+  }
+  if (state.route === 'shares') syncShareBackupUI();
+  const d = state.backupDialog;
+  if (d && modal.open && state.backup) {
+    if (d.jobId !== state.backup.id || d.state !== state.backup.state) openBackupDetail();
+    else if (d.update) d.update(state.backup);
+  }
+}
+
+function stopBackupPolling() {
+  clearTimeout(state.backupTimer);
+  state.backupTimer = null;
+}
+
+function scheduleBackupPoll(delay) {
+  clearTimeout(state.backupTimer);
+  state.backupTimer = setTimeout(() => { state.backupTimer = null; pollBackup(); }, delay);
+}
+
+async function pollBackup() {
+  if (!state.session || !state.session.authenticated) return;
+  if (state.backupFetching) { state.backupPollAgain = true; return; }
+  state.backupFetching = true;
+  let delay = 5000;
+  try {
+    const res = await api('/api/backup-jobs/current');
+    const job = res.job || null;
+    const prev = state.backup;
+    state.backup = job;
+    if (job && job.state === 'running') delay = 1000;
+    if (prev && job && prev.id === job.id && prev.state === 'running' && job.state !== 'running') {
+      if (job.state === 'completed') toast(job.share + ' backed up');
+      else if (job.state === 'failed') toast('Backup failed', true);
+      else if (job.state === 'cancelled') toast('Backup cancelled');
+    }
+    syncBackupUI();
+  } catch (e) {
+    if (e.message === 'Sign in required') return;
+  } finally {
+    state.backupFetching = false;
+    if (state.backupPollAgain) { state.backupPollAgain = false; delay = Math.min(delay, 250); }
+    if (state.session && state.session.authenticated) scheduleBackupPoll(delay);
+  }
+}
+
+function startBackupPolling() {
+  stopBackupPolling();
+  pollBackup();
+}
+
+async function startShareBackup(share, destination) {
+  try {
+    const res = await api('/api/shares/' + encodeURIComponent(share.name) + '/backup', {
+      method: 'POST', json: { destination: destination }
+    });
+    state.backup = res.job || null;
+    syncBackupUI();
+    scheduleBackupPoll(250);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function openBackupPicker(share) {
+  openFolderPicker({
+    mode: 'backup', shareName: share.name, sharePath: share.path,
+    initialPath: state.backup && state.backup.destination ? state.backup.destination : '/',
+    onPick: (destination) => startShareBackup(share, destination)
+  });
+}
+
+function backupFact(label, value) {
+  return el('div', {}, el('span', { text: label }), el('b', { text: value }));
+}
+
+function openBackupDetail() {
+  const job = state.backup;
+  if (!job || job.state === 'cancelled') return;
+  if (job.state === 'completed') return openBackupCompleted(job);
+  if (job.state === 'failed') return openBackupFailed(job);
+  return openBackupRunning(job);
+}
+
+function openBackupRunning(job) {
+  const pctEl = el('strong', { class: 'backup-detail-pct' });
+  const line = el('p', { class: 'backup-detail-line' });
+  const bar = el('span', { class: 'backup-detail-bar' });
+  const fill = el('span');
+  bar.append(fill);
+  const left = el('b'); const elapsed = el('b'); const started = el('b'); const files = el('b');
+  const body = el('div', { class: 'backup-detail' },
+    el('div', { class: 'backup-detail-hero' },
+      el('div', {}, el('span', { class: 'backup-detail-kicker' }, icon('archive'), 'Backup in progress'), pctEl, line),
+      el('div', { class: 'backup-detail-dest' }, el('span', { text: 'Destination' }), el('b', { text: job.destination }))),
+    bar,
+    el('div', { class: 'backup-detail-stats' },
+      el('div', { class: 'backup-detail-stat' }, el('span', { text: 'Time left' }), left),
+      el('div', { class: 'backup-detail-stat' }, el('span', { text: 'Elapsed' }), elapsed),
+      el('div', { class: 'backup-detail-stat' }, el('span', { text: 'Started' }), started),
+      el('div', { class: 'backup-detail-stat' }, el('span', { text: 'Files' }), files)
+    ),
+    el('div', { class: 'backup-detail-note' }, icon('info'), el('span', { text: 'You can close this window. The backup keeps running.' }))
+  );
+  const cancel = btn('Cancel backup', { danger: true, onClick: confirmCancelBackup });
+  cancel.classList.add('spacer');
+  openDialog({
+    title: 'Backup in progress', subtitle: job.share + ' → ' + job.destination,
+    body, busyLabel: 'Closing',
+    actions: [cancel, el('button', { class: 'btn btn-primary', type: 'submit', text: 'Hide' })],
+    onSubmit: async () => { closeModal(); }
+  });
+  function update(current) {
+    const pct = backupPercent(current);
+    pctEl.textContent = pct == null ? '…' : pct + '%';
+    line.textContent = backupDetailLine(current);
+    fill.style.width = (pct == null ? 0 : pct) + '%';
+    left.textContent = current.phase === 'preparing' || current.phase === 'cancelling' ? '—' : backupRemainingText(current);
+    elapsed.textContent = backupDurationText(current);
+    started.textContent = fmtTime(current.started_at);
+    files.textContent = current.files_total ? (Number(current.files_done) || 0).toLocaleString() + ' of ' + current.files_total.toLocaleString() : '—';
+  }
+  update(job);
+  state.backupDialog = { jobId: job.id, state: job.state, update: update };
+}
+
+function openBackupCompleted(job) {
+  const body = el('div', { class: 'backup-detail' },
+    el('div', { class: 'backup-success' },
+      el('span', { class: 'backup-success-icon' }, icon('circle-check')),
+      el('div', {}, el('h3', { text: job.share + ' is backed up' }), el('p', { text: fmtBytes(job.bytes_total) + ' copied to the chosen folder.' }))),
+    el('div', { class: 'backup-facts' },
+      backupFact('Destination', job.target || job.destination),
+      backupFact('Finished', fmtTime(job.finished_at) + ' · took ' + backupDurationText(job)),
+      backupFact('Files', job.files_total ? job.files_total.toLocaleString() + ' copied' : '—'),
+      backupFact('Size', fmtBytes(job.bytes_total)))
+  );
+  const again = () => { const name = job.share; const source = job.source; closeModal(); openBackupPicker({ name: name, path: source }); };
+  openDialog({
+    title: 'Backup complete', subtitle: job.share + ' → ' + (job.target || job.destination),
+    body, busyLabel: 'Closing',
+    actions: [btn('Back up again', { quiet: true, onClick: again }), el('button', { class: 'btn btn-primary', type: 'submit', text: 'Done' })],
+    onSubmit: async () => { closeModal(); }
+  });
+  state.backupDialog = { jobId: job.id, state: job.state };
+}
+
+function openBackupFailed(job) {
+  const body = el('div', { class: 'backup-detail' },
+    el('div', { class: 'backup-failure' },
+      el('span', { class: 'backup-failure-icon' }, icon('alert')),
+      el('div', {}, el('h3', { text: 'The backup did not finish' }), el('p', { text: job.error || 'The backup failed.' }))),
+    el('div', { class: 'backup-facts' },
+      backupFact('Copied before it stopped', fmtBytes(job.bytes_done)),
+      backupFact('Partial backup', 'Removed'),
+      backupFact('Source', job.share + ' is unchanged'),
+      backupFact('Destination', job.destination))
+  );
+  const another = () => { const name = job.share; const source = job.source; closeModal(); openBackupPicker({ name: name, path: source }); };
+  openDialog({
+    title: 'Backup failed', subtitle: job.share + ' → ' + job.destination,
+    body, busyLabel: 'Closing',
+    actions: [btn('Close', { quiet: true, onClick: closeModal }), el('button', { class: 'btn btn-primary', type: 'submit', text: 'Choose another folder' })],
+    onSubmit: async () => { another(); }
+  });
+  state.backupDialog = { jobId: job.id, state: job.state };
+}
+
+function confirmCancelBackup() {
+  const job = state.backup;
+  if (!job || job.state !== 'running') return;
+  const cancel = btn('Cancel', { onClick: () => { closeModal(); if (state.backup && state.backup.state === 'running') openBackupDetail(); } });
+  openDialog({
+    title: 'Cancel this backup?', subtitle: job.share + ' → ' + job.destination, busyLabel: 'Cancelling',
+    body: el('div', {},
+      el('div', { class: 'notice backup-cancel-warning' }, icon('alert'),
+        el('div', {}, el('strong', { text: 'The partial backup will be removed.' }),
+          el('p', { class: 'panel-note', text: 'Data already copied will be deleted. ' + job.share + ' is unchanged.' }))),
+      el('p', { class: 'form-error', role: 'alert', hidden: true })),
+    actions: [cancel, el('button', { class: 'btn btn-danger', type: 'submit', text: 'Cancel backup' })],
+    onSubmit: async () => {
+      await api('/api/backup-jobs/current/cancel', { method: 'POST', json: {} });
+      closeModal();
+      toast('Cancelling backup…');
+      scheduleBackupPoll(250);
+    }
+  });
+  state.backupDialog = null;
+}
+
+/* Folder picker */
+function closeFileDialog() {
+  if (fileModal.open) fileModal.close();
+  fileModal.replaceChildren();
+  state.filePicker = null;
+}
+
+function openFolderPicker(opts) {
+  if (fileModal.open) closeFileDialog();
+  const ctx = {
+    mode: opts.mode || 'share', shareName: opts.shareName || '', sharePath: opts.sharePath || '',
+    onPick: opts.onPick || null, initialPath: opts.initialPath || '/', path: opts.initialPath || '/',
+    disks: null, disksError: '', dir: null, error: '', loading: true, newFolder: null,
+    focusNew: false, seq: 0, diskSeq: 0
+  };
+  state.filePicker = ctx;
+  renderFileDialog(ctx);
+  if (!fileModal.open) fileModal.showModal();
+  loadFolderDisks(ctx);
+  loadFolderBrowse(ctx, ctx.path);
+}
+
+function activeDisk(ctx) {
+  let best = null;
+  const path = ctx.dir ? ctx.dir.path : ctx.path;
+  (ctx.disks || []).forEach((disk) => {
+    if (isWithinPath(path, disk.path) && (!best || disk.path.length > best.path.length)) best = disk;
+  });
+  return best;
+}
+
+async function loadFolderDisks(ctx) {
+  const seq = ++ctx.diskSeq;
+  ctx.disks = null;
+  ctx.disksError = '';
+  if (state.filePicker === ctx) renderFileDialog(ctx);
+  try {
+    const res = await api('/api/fs/disks');
+    if (state.filePicker !== ctx || seq !== ctx.diskSeq) return;
+    ctx.disks = res.disks || [];
+    ctx.disksNotice = res.notice || '';
+  } catch (e) {
+    if (state.filePicker !== ctx || seq !== ctx.diskSeq) return;
+    ctx.disks = [];
+    ctx.disksError = e.message || 'Mounted disks could not be read';
+  }
+  if (state.filePicker === ctx) renderFileDialog(ctx);
+}
+
+async function loadFolderBrowse(ctx, path) {
+  const seq = ++ctx.seq;
+  ctx.path = path || '/';
+  ctx.loading = true;
+  ctx.error = '';
+  ctx.dir = null;
+  ctx.newFolder = null;
+  if (state.filePicker === ctx) renderFileDialog(ctx);
+  try {
+    const res = await api('/api/fs/list?path=' + encodeURIComponent(ctx.path));
+    if (state.filePicker !== ctx || seq !== ctx.seq) return;
+    ctx.dir = res;
+    ctx.path = res.path;
+    ctx.loading = false;
+    renderFileDialog(ctx);
+  } catch (e) {
+    if (state.filePicker !== ctx || seq !== ctx.seq) return;
+    ctx.loading = false;
+    ctx.error = e.message || 'This folder could not be opened';
+    renderFileDialog(ctx);
+  }
+}
+
+function beginNewFolder(ctx) {
+  if (!ctx.dir || ctx.dir.read_only) return;
+  ctx.newFolder = { name: '', error: '', busy: false };
+  ctx.focusNew = true;
+  renderFileDialog(ctx);
+}
+
+async function submitNewFolder(ctx) {
+  const nf = ctx.newFolder;
+  if (!nf || nf.busy) return;
+  nf.name = String(nf.name || '').trim();
+  if (!nf.name) {
+    nf.error = 'Enter a folder name';
+    ctx.focusNew = true;
+    renderFileDialog(ctx);
+    return;
+  }
+  nf.busy = true;
+  nf.error = '';
+  renderFileDialog(ctx);
+  try {
+    const res = await api('/api/fs/mkdir', { method: 'POST', json: { path: ctx.path, name: nf.name } });
+    if (state.filePicker !== ctx) return;
+    ctx.newFolder = null;
+    toast('Folder created');
+    loadFolderBrowse(ctx, res.path || joinFsPath(ctx.path, nf.name));
+  } catch (e) {
+    if (state.filePicker !== ctx) return;
+    nf.busy = false;
+    nf.error = e.message || 'Could not create folder';
+    ctx.focusNew = true;
+    renderFileDialog(ctx);
+  }
+}
+
+function renderFolderDisks(ctx) {
+  const aside = el('aside', { class: 'folder-disks', 'aria-label': 'Mounted disks' });
+  const title = el('div', { class: 'folder-disks-title' }, el('span', { text: 'Mounted disks' }), el('b', { text: ctx.disks ? String(ctx.disks.length) : '…' }));
+  const list = el('div', { class: 'folder-disks-list' });
+  if (ctx.disks === null && !ctx.disksError) {
+    list.append(el('div', { class: 'folder-disks-empty', text: 'Reading mounted disks…' }));
+  } else if (ctx.disksError) {
+    list.append(el('div', { class: 'folder-disks-empty' }, el('p', { text: ctx.disksError }), btn('Try again', { small: true, onClick: () => loadFolderDisks(ctx) })));
+  } else if (!ctx.disks.length) {
+    list.append(el('div', { class: 'folder-disks-empty' }, el('p', { text: ctx.disksNotice || 'No mounted disks found.' }), btn('Try again', { small: true, onClick: () => loadFolderDisks(ctx) })));
+  } else {
+    const currentDisk = activeDisk(ctx);
+    ctx.disks.forEach((disk) => {
+      const meter = el('span', { class: 'disk-meter' });
+      const fill = el('span');
+      fill.style.width = Math.max(0, Math.min(100, Number(disk.used_percent) || 0)) + '%';
+      meter.append(fill);
+      const row = el('button', {
+        class: 'disk-row', type: 'button', 'aria-current': currentDisk && currentDisk.path === disk.path ? 'true' : null,
+        title: 'Open ' + disk.path, onClick: () => loadFolderBrowse(ctx, disk.path)
+      },
+        icon('hard-drive'),
+        el('span', { class: 'disk-row-body' },
+          el('span', { class: 'disk-row-name', text: disk.name }),
+          el('span', { class: 'disk-row-path', text: disk.path }),
+          el('span', { class: 'disk-row-meta', text: fmtBytes(disk.free_bytes) + ' free of ' + fmtBytes(disk.total_bytes) }),
+          meter
+        )
+      );
+      list.append(row);
+    });
+  }
+  aside.append(title, list);
+  return aside;
+}
+
+function folderCrumbs(ctx) {
+  const wrap = el('div', { class: 'folder-crumbs' });
+  const crumbs = fsCrumbs(ctx.dir ? ctx.dir.path : ctx.path);
+  crumbs.forEach((crumb, i) => {
+    if (i) wrap.append(icon('chevron-right', 'folder-crumb-sep'));
+    const current = i === crumbs.length - 1;
+    const node = el('button', {
+      class: 'folder-crumb', type: 'button', text: crumb.label, title: crumb.path,
+      onClick: current ? null : () => loadFolderBrowse(ctx, crumb.path)
+    });
+    if (current) node.setAttribute('aria-current', 'page');
+    wrap.append(node);
+  });
+  return wrap;
+}
+
+function folderSkeleton() {
+  const list = el('div', { class: 'folder-list', 'aria-busy': 'true', 'aria-label': 'Loading folders' });
+  for (let i = 0; i < 4; i++) {
+    list.append(el('div', { class: 'folder-skel-row' },
+      el('span', { class: 'folder-skel ic' }),
+      el('span', { class: 'folder-skel name' + (i % 2 ? ' short' : '') }),
+      el('span', { class: 'folder-skel meta' }),
+      el('span', { class: 'folder-skel end' })
+    ));
+  }
+  return list;
+}
+
+function folderNewRow(ctx) {
+  const nf = ctx.newFolder;
+  const input = el('input', {
+    type: 'text', class: 'folder-new-input', placeholder: 'New folder name', value: nf.name,
+    'aria-label': 'New folder name', spellcheck: 'false', autocomplete: 'off',
+    'aria-invalid': nf.error ? 'true' : null
+  });
+  input.addEventListener('input', () => { nf.name = input.value; });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submitNewFolder(ctx); }
+    else if (e.key === 'Escape' && ctx.newFolder) { e.preventDefault(); e.stopPropagation(); ctx.newFolder = null; renderFileDialog(ctx); }
+  });
+  const wrap = el('div', {},
+    el('div', { class: 'folder-new-row' },
+      icon('folder-plus'), input,
+      el('span', { class: 'folder-new-actions' },
+        btn('Cancel', { small: true, quiet: true, onClick: () => { ctx.newFolder = null; renderFileDialog(ctx); } }),
+        btn(nf.busy ? 'Creating…' : 'Create folder', { small: true, primary: true, disabled: nf.busy, onClick: () => submitNewFolder(ctx) })
+      )
+    )
+  );
+  if (nf.error) wrap.append(el('p', { class: 'folder-new-error', role: 'alert', text: nf.error }));
+  return wrap;
+}
+
+function renderFolderList(ctx) {
+  if (ctx.loading) return folderSkeleton();
+  if (ctx.error) {
+    const actions = el('div', { class: 'folder-state-actions' },
+      btn('Retry', { small: true, onClick: () => loadFolderBrowse(ctx, ctx.path) })
+    );
+    if (fsParent(ctx.path)) actions.append(btn('Go to parent', { small: true, quiet: true, onClick: () => loadFolderBrowse(ctx, fsParent(ctx.path)) }));
+    return el('div', { class: 'folder-state' }, el('span', { class: 'empty-icon' }, icon('lock')),
+      el('h3', { text: "This folder couldn't be opened" }), el('p', { text: ctx.error }), actions);
+  }
+  const list = el('div', { class: 'folder-list', 'aria-label': 'Folders' });
+  if (ctx.newFolder) list.append(folderNewRow(ctx));
+  list.append(el('div', { class: 'folder-list-head' },
+    el('span', {}), el('span', { text: 'Name' }), el('span', { class: 'folder-mod', text: 'Modified' }), el('span', {})
+  ));
+  const entries = ctx.dir.entries || [];
+  if (!entries.length) {
+    const action = !ctx.dir.read_only ? btn('New folder', { small: true, icon: 'folder-plus', onClick: () => beginNewFolder(ctx) }) : null;
+    list.append(el('div', { class: 'folder-state' }, el('span', { class: 'empty-icon' }, icon('folder')),
+      el('h3', { text: 'This folder is empty' }),
+      el('p', { text: ctx.mode === 'backup' ? 'Use it for this backup, or create a folder first.' : 'Use it as the share folder, or create a folder first.' }),
+      action ? el('div', { class: 'folder-state-actions' }, action) : null));
+  } else {
+    entries.forEach((entry) => {
+      list.append(el('button', { class: 'folder-row', type: 'button', title: 'Open ' + entry.name, onClick: () => loadFolderBrowse(ctx, joinFsPath(ctx.dir.path, entry.name)) },
+        icon('folder'), el('span', { class: 'folder-row-name', text: entry.name }),
+        el('span', { class: 'folder-row-mod', text: entry.modified ? timeAgo(entry.modified) : '—' }), icon('chevron-right', 'folder-row-chev'))
+      );
+    });
+  }
+  if (ctx.dir.truncated) list.append(el('p', { class: 'folder-new-error', text: 'Only the first 400 folders are shown.' }));
+  return list;
+}
+
+function renderFileDialog(ctx) {
+  const title = ctx.mode === 'backup' ? 'Choose backup folder' : 'Choose share folder';
+  const subtitle = ctx.mode === 'backup' ? 'Select where to store backups for ' + ctx.shareName + '.' : 'Select the folder Samba will share on this server.';
+  const head = el('div', { class: 'dialog-head' },
+    el('div', {}, el('h2', { id: 'file-title', text: title }), el('p', { text: subtitle })),
+    el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onClick: closeFileDialog }, icon('x'))
+  );
+  const path = ctx.dir ? ctx.dir.path : ctx.path;
+  const parent = ctx.dir ? ctx.dir.parent : fsParent(ctx.path);
+  const readOnly = !!(ctx.dir && ctx.dir.read_only);
+  const newBtn = btn('New folder', { small: true, icon: 'folder-plus', disabled: ctx.loading || !!ctx.error || readOnly || !ctx.dir,
+    title: readOnly ? 'This disk is read-only' : 'New folder', onClick: () => beginNewFolder(ctx) });
+  newBtn.classList.add('folder-new-btn');
+  const tools = el('div', { class: 'folder-tools' },
+    el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Parent folder', title: 'Parent folder', disabled: ctx.loading || !parent,
+      onClick: () => loadFolderBrowse(ctx, parent) }, icon('arrow-left')),
+    folderCrumbs(ctx), newBtn
+  );
+  const paneKids = [tools];
+  if (!ctx.loading && !ctx.error && ctx.dir && readOnly) {
+    paneKids.push(el('div', { class: 'folder-notice' }, icon('info'), el('span', { text: 'This disk is read-only. You can choose an existing folder, but cannot create one here.' })));
+  }
+  paneKids.push(renderFolderList(ctx));
+  const pane = el('section', { class: 'folder-pane', 'aria-label': 'Folder contents' }, ...paneKids);
+
+  const foot = el('div', { class: 'folder-foot' });
+  const info = el('div', { class: 'folder-foot-info' });
+  const inside = ctx.mode === 'backup' && ctx.sharePath && ctx.dir && isWithinPath(ctx.dir.path, ctx.sharePath);
+  if (ctx.loading) {
+    info.append(el('div', { class: 'folder-foot-path' }, el('b', { text: 'Folder ' }), path), el('div', { class: 'folder-foot-stats', text: 'Reading folder contents…' }));
+  } else if (ctx.error) {
+    info.append(el('div', { class: 'folder-foot-path' }, el('b', { text: 'Folder unavailable ' }), path), el('div', { class: 'folder-foot-stats', text: 'Choose another folder or retry.' }));
+  } else if (ctx.dir) {
+    const lead = ctx.mode === 'backup' ? 'Destination ' : 'Folder ';
+    info.append(el('div', { class: 'folder-foot-path' }, el('b', { text: lead }), ctx.dir.path));
+    const disk = activeDisk(ctx);
+    info.append(el('div', { class: 'folder-foot-stats', text: (disk ? disk.name + ' · ' : '') + fmtBytes(ctx.dir.free_bytes) + ' free' }));
+    if (inside) info.append(el('div', { class: 'folder-foot-warning' }, icon('alert'), el('span', { text: 'Choose a folder outside ' + ctx.shareName + '.' })));
+  } else {
+    info.append(el('div', { class: 'folder-foot-path', text: 'Choose a mounted disk to begin.' }));
+  }
+  const canUse = !ctx.loading && !ctx.error && !!ctx.dir && !inside;
+  const confirm = btn(ctx.mode === 'backup' ? 'Back up here' : 'Use this folder', {
+    primary: true, disabled: !canUse, onClick: () => confirmFolderPick(ctx)
+  });
+  const actions = el('div', { class: 'folder-foot-actions' }, btn('Cancel', { onClick: closeFileDialog }), confirm);
+  foot.append(info, actions);
+
+  const shell = el('div', { class: 'folder-shell' }, head,
+    el('div', { class: 'folder-dialog-body' }, renderFolderDisks(ctx), pane), foot);
+  fileModal.replaceChildren(shell);
+  if (ctx.focusNew) {
+    ctx.focusNew = false;
+    const input = fileModal.querySelector('.folder-new-input');
+    if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+  }
+}
+
+function confirmFolderPick(ctx) {
+  if (!ctx.dir || ctx.loading || ctx.error) return;
+  if (ctx.mode === 'backup' && ctx.sharePath && isWithinPath(ctx.dir.path, ctx.sharePath)) return;
+  const path = ctx.dir.path;
+  const onPick = ctx.onPick;
+  closeFileDialog();
+  if (onPick) onPick(path);
+}
+
+fileModal.addEventListener('click', (e) => { if (e.target === fileModal) closeFileDialog(); });
+fileModal.addEventListener('close', () => {
+  if (state.filePicker) { state.filePicker = null; fileModal.replaceChildren(); }
+});
 
 function setStatus(ov) {
   if (!ov || !ov.service) return;
@@ -790,6 +1510,7 @@ async function boot() {
     if (e.message === 'Sign in required') return;
   }
   renderRoute();
+  startBackupPolling();
 }
 
 /* Overview */
@@ -1272,6 +1993,7 @@ function shareRow(s) {
     td(el('span', { class: 'path', text: s.path, title: s.path }), 'hide-sm'),
     td(s.valid_users || 'All users', 'hide-sm'),
     td(el('span', { class: 'mono small', text: folderText(s.folder) }), 'hide-sm'),
+    td(el('div', { class: 'share-backup-cell' }), 'hide-sm'),
     td(shareOptions(s), 'hide-sm'),
     td(el('div', { class: 'row-actions' },
       iconBtn('pencil', 'Edit ' + s.name, () => openShareForm(s)),
@@ -1281,6 +2003,7 @@ function shareRow(s) {
 }
 
 async function viewShares(load) {
+  state.shareView = null;
   loading('Shares');
   try {
     const res = await api('/api/shares');
@@ -1289,21 +2012,31 @@ async function viewShares(load) {
     const shares = res.shares || [];
     const head = page('Shares', plural(shares.length, 'share'),
       btn('New share', { primary: true, onClick: () => openShareForm(null) }));
+    const backupHost = el('div', { class: 'backup-banner-host' });
+    const backupCells = new Map();
     let body;
     if (!shares.length) {
       body = panel('', emptyState('folder', 'No shares yet', 'Add a folder to the network.', 'New share', () => openShareForm(null)), { flush: true });
     } else {
-      body = panel('', el('table', { class: 'ledger' },
-        el('thead', {}, el('tr', {}, th('Name'), th('Path', 'hide-sm'), th('Access', 'hide-sm'), th('Folder', 'hide-sm'), th('Options', 'hide-sm'), th('', 'right'))),
-        el('tbody', {}, shares.map(shareRow))
+      const rows = shares.map((s) => {
+        const row = shareRow(s);
+        const cell = row.querySelector('.share-backup-cell');
+        if (cell) backupCells.set(s.name, cell);
+        return row;
+      });
+      body = panel('', el('table', { class: 'ledger shares-ledger' },
+        el('thead', {}, el('tr', {}, th('Name'), th('Path', 'hide-sm'), th('Access', 'hide-sm'), th('Folder', 'hide-sm'), th('Backup', 'hide-sm'), th('Options', 'hide-sm'), th('', 'right'))),
+        el('tbody', {}, rows)
       ), { flush: true });
     }
     const kids = [head];
     if (state.overview && state.overview.host && !state.overview.host.root) {
       kids.push(notice('Read-only session. Start Sambista as root to change shares.', false));
     }
-    kids.push(body);
+    kids.push(backupHost, body);
     view.replaceChildren(...kids);
+    state.shareView = { load, shares, bannerHost: backupHost, backupCells };
+    syncShareBackupUI();
   } catch (e) {
     if (e.message !== 'Sign in required') errorView('Shares', e, load);
   }
@@ -1878,6 +2611,209 @@ async function viewSettings(load) {
   }
 }
 
+/* Dialog redesign */
+let ndlgSeq = 0;
+
+function ndlgIntro(o) {
+  return el('header', { class: 'ndlg-intro', dataset: { tone: o.tone || 'accent' } },
+    el('span', { class: 'ndlg-icon' }, icon(o.icon || 'info')),
+    el('div', { class: 'ndlg-copy' },
+      o.kicker ? el('span', { class: 'ndlg-kicker', text: o.kicker }) : null,
+      el('h2', { id: 'modal-title', text: o.title }),
+      o.subtitle ? el('p', { text: o.subtitle }) : null
+    ),
+    el('button', { class: 'icon-btn ndlg-close', type: 'button', 'aria-label': 'Close', title: 'Close', onClick: closeModal }, icon('x'))
+  );
+}
+
+function ndlgBody(content) {
+  return el('div', { class: 'ndlg-body' }, content, el('p', { class: 'form-error', role: 'alert', hidden: true }));
+}
+
+function ndlgFooter(info, actions) {
+  return el('footer', { class: 'ndlg-footer' },
+    info ? el('div', { class: 'ndlg-footer-info' }, info) : null,
+    el('div', { class: 'ndlg-actions' }, actions || [])
+  );
+}
+
+function ndlgSubmit(label, tone, iconName) {
+  const node = el('button', { class: 'btn ' + (tone === 'danger' ? 'btn-danger' : 'btn-primary'), type: 'submit' });
+  if (iconName) node.append(icon(iconName));
+  node.append(el('span', { text: label }));
+  return node;
+}
+
+function clearInlineFieldError(input) {
+  const wrap = input && input.closest ? input.closest('.field') : null;
+  if (!wrap) return;
+  wrap.classList.remove('is-invalid');
+  const msg = wrap.querySelector('.ndlg-inline-error');
+  if (msg) msg.remove();
+  input.removeAttribute('aria-invalid');
+}
+
+function invalidField(input, message) {
+  const wrap = input.closest('.field');
+  if (!wrap) return new Error(message);
+  wrap.classList.add('is-invalid');
+  let msg = wrap.querySelector('.ndlg-inline-error');
+  if (!msg) { msg = el('span', { class: 'ndlg-inline-error', role: 'alert' }); wrap.append(msg); }
+  msg.textContent = message;
+  input.setAttribute('aria-invalid', 'true');
+  const err = new Error(message);
+  err.inline = true;
+  return err;
+}
+
+function openNDialog(opts) {
+  closeModal();
+  modal.className = 'ndlg';
+  modal.dataset.size = opts.size || 'form';
+  const busyLabel = opts.busyLabel || 'Saving';
+  const form = el('form', { class: 'ndlg-form' });
+  const body = ndlgBody(opts.body || []);
+  const footer = ndlgFooter(opts.footerInfo || null, opts.actions || []);
+  form.append(ndlgIntro(opts), body, footer);
+  form.addEventListener('input', () => {
+    form.querySelectorAll('.field.is-invalid').forEach((wrap) => {
+      wrap.classList.remove('is-invalid');
+      const msg = wrap.querySelector('.ndlg-inline-error');
+      if (msg) msg.remove();
+      const bad = wrap.querySelector('[aria-invalid="true"]');
+      if (bad) bad.removeAttribute('aria-invalid');
+    });
+    const err = form.querySelector('.form-error');
+    if (err) err.hidden = true;
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submit = form.querySelector('button[type="submit"]');
+    const err = form.querySelector('.form-error');
+    if (err) err.hidden = true;
+    if (submit) { submit.disabled = true; submit.dataset.label = submit.textContent; submit.textContent = busyLabel; }
+    try {
+      await opts.onSubmit(form);
+    } catch (ex) {
+      if (!ex.inline) {
+        if (err) { err.textContent = ex.message; err.hidden = false; }
+        else toast(ex.message, true);
+      }
+      if (submit) { submit.disabled = false; submit.textContent = submit.dataset.label || 'Save'; }
+    }
+  });
+  modal.append(form);
+  modal.showModal();
+  const first = modal.querySelector('input:not([type="hidden"]):not([disabled]), select, textarea');
+  if (first) first.focus();
+  return form;
+}
+
+function ndlgSection(number, title, fields) {
+  return el('section', { class: 'ndlg-section' },
+    el('span', { class: 'ndlg-section-no', text: number }),
+    el('h3', { class: 'ndlg-section-title', text: title }),
+    el('div', { class: 'ndlg-section-fields' }, fields)
+  );
+}
+
+function ndlgOptionChip(name, label, checked, description) {
+  const input = el('input', { type: 'checkbox', name });
+  input.checked = !!checked;
+  return el('label', { class: 'ndlg-chip', title: description || null }, input, el('span', { text: label }));
+}
+
+function ndlgOptionTile(name, label, description, checked) {
+  const input = el('input', { type: 'checkbox', name });
+  input.checked = !!checked;
+  return el('label', { class: 'ndlg-option-tile' }, input,
+    el('span', { class: 'ndlg-option-copy' },
+      el('strong', { text: label }), description ? el('small', { text: description }) : null));
+}
+
+function ndlgEffect(kind, iconName, strongText, rest) {
+  return el('div', { class: 'ndlg-effect-row ' + kind }, icon(iconName),
+    el('span', {}, el('strong', { text: strongText }), rest ? ' ' + rest : ''));
+}
+
+function ndlgEffectPanel(rows) {
+  return el('div', { class: 'ndlg-effect' }, rows);
+}
+
+function suggestField(o) {
+  const id = o.id || ('ndlg-suggest-' + (++ndlgSeq));
+  const input = textInput(o.name, o.value || '', {
+    id, placeholder: o.placeholder || 'Choose or type', autocomplete: 'off', spellcheck: 'false',
+    'aria-autocomplete': 'list', 'aria-expanded': 'false'
+  });
+  input.classList.add('nsuggest-input');
+  const wrap = el('div', { class: 'nsuggest-wrap' });
+  const toggle = el('button', { class: 'nsuggest-toggle', type: 'button', 'aria-label': 'Show suggestions for ' + o.label, 'aria-expanded': 'false' }, icon('chevron-down'));
+  const search = el('input', { type: 'text', placeholder: o.searchPlaceholder || 'Search names…', 'aria-label': o.searchPlaceholder || ('Search ' + o.label), autocomplete: 'off', spellcheck: 'false' });
+  const options = el('div', { class: 'nsuggest-options', role: 'listbox', 'aria-label': o.label + ' suggestions' });
+  const menu = el('div', { class: 'nsuggest-menu', hidden: true }, el('div', { class: 'nsuggest-search' }, icon('search'), search), options);
+  wrap.append(input, toggle, menu);
+  let values = [];
+  let isOpen = false;
+
+  function close(restore) {
+    if (!isOpen) return;
+    isOpen = false;
+    menu.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    input.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', onDoc, true);
+    if (restore) input.focus();
+  }
+  function onDoc(e) { if (!wrap.contains(e.target)) close(false); }
+  function choose(value) {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    close(true);
+  }
+  function render() {
+    const q = search.value.trim().toLowerCase();
+    const shown = values.filter((v) => v.toLowerCase().indexOf(q) >= 0).slice(0, 12);
+    const nodes = shown.map((value) => el('button', {
+      class: 'nsuggest-opt' + (value === input.value ? ' is-active' : ''), type: 'button', role: 'option',
+      'aria-selected': value === input.value ? 'true' : 'false', onClick: () => choose(value)
+    }, el('span', { text: value }), value === input.value ? el('small', { text: 'Current' }) : null));
+    if (q && !shown.some((v) => v.toLowerCase() === q)) {
+      nodes.push(el('button', { class: 'nsuggest-opt', type: 'button', onClick: () => choose(search.value.trim()) }, el('span', { text: 'Use “' + search.value.trim() + '”' })));
+    }
+    if (!nodes.length) nodes.push(el('p', { class: 'nsuggest-empty', text: 'No matching names. Type a name to use it.' }));
+    options.replaceChildren(...nodes);
+  }
+  function open(focusSearch) {
+    if (!isOpen) {
+      isOpen = true;
+      menu.hidden = false;
+      toggle.setAttribute('aria-expanded', 'true');
+      input.setAttribute('aria-expanded', 'true');
+      search.value = input.value.trim();
+      render();
+      document.addEventListener('pointerdown', onDoc, true);
+    }
+    if (focusSearch) { search.focus(); search.select(); }
+  }
+  input.addEventListener('click', () => open(true));
+  input.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); open(true); } else if (e.key === 'Escape') close(true); });
+  toggle.addEventListener('click', () => { if (isOpen) close(true); else open(true); });
+  search.addEventListener('input', render);
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(true); }
+    else if (e.key === 'Enter') {
+      const first = options.querySelector('.nsuggest-opt');
+      if (first) { e.preventDefault(); first.click(); }
+    } else if (e.key === 'ArrowDown') { e.preventDefault(); const first = options.querySelector('.nsuggest-opt'); if (first) first.focus(); }
+  });
+  wrap.addEventListener('focusout', (e) => { if (!wrap.contains(e.relatedTarget)) close(false); });
+  const node = el('div', { class: 'field' }, fieldHeading(o.label, null, id), wrap, o.hint ? el('span', { class: 'field-hint', text: o.hint }) : null);
+  return {
+    node, input,
+    setOptions(list) { values = Array.from(new Set((list || []).filter(Boolean))).sort((a, b) => a.localeCompare(b)); if (isOpen) render(); }
+  };
+}
 /* Dialogs */
 function openDialog(opts) {
   closeModal();
@@ -1922,6 +2858,9 @@ function openDialog(opts) {
 function closeModal() {
   if (modal.open) modal.close();
   modal.replaceChildren();
+  modal.className = '';
+  delete modal.dataset.size;
+  state.backupDialog = null;
 }
 
 function openInfo(title, subtitle, body) {
@@ -2049,7 +2988,7 @@ function closePickerOnFocusOut(trigger, menu) {
 }
 
 function closePickerOnScroll(trigger, menu) {
-  const scroller = trigger.closest('.dialog-body');
+  const scroller = trigger.closest('.dialog-body, .ndlg-body');
   if (!scroller) return false;
   scroller.addEventListener('scroll', () => {
     if (menu.matches(':popover-open')) menu.hidePopover();
@@ -2334,89 +3273,98 @@ async function shareDirectory() {
 function openShareForm(share) {
   const editing = !!share;
   const name = textInput('name', share ? share.name : '', {
-    required: true, maxlength: '32',
+    id: 'share-name', required: true, maxlength: '32',
     disabled: editing || false, autocomplete: 'off'
   });
   const path = textInput('path', share ? share.path : '', { required: true, placeholder: '/srv/share' });
-  const comment = textInput('comment', share ? share.comment : '');
-  const usersList = el('datalist', { id: 'share-user-options' });
-  const groupsList = el('datalist', { id: 'share-group-options' });
+  path.id = 'share-path';
+  const pathBrowse = el('button', {
+    class: 'path-browse', type: 'button', 'aria-label': 'Browse folders', title: 'Browse folders',
+    onClick: () => openFolderPicker({
+      mode: 'share', initialPath: path.value.trim() || '/',
+      onPick: (picked) => {
+        path.value = picked;
+        path.dispatchEvent(new Event('input', { bubbles: true }));
+        path.focus();
+      }
+    })
+  }, icon('folder'));
+  const pathField = el('div', { class: 'field' },
+    el('label', { class: 'field-label', for: 'share-path', text: 'Path' }),
+    el('div', { class: 'path-control' }, path, pathBrowse),
+    el('span', { class: 'field-hint', text: 'Absolute path on this server' })
+  );
+  const comment = textInput('comment', share ? share.comment : '', { id: 'share-comment' });
   const valid = accessPicker({
     id: 'share-allowed', name: 'valid_users', label: 'Allowed users and groups',
     value: share ? share.valid_users : '', placeholder: 'Choose users or groups',
-    hint: 'Empty means everyone'
+    hint: 'Empty means everyone.'
   });
   const write = accessPicker({
     id: 'share-write', name: 'write_list', label: 'Write list',
     value: share ? share.write_list : '', placeholder: 'Choose users or groups',
-    hint: 'Empty means standard permissions',
-    info: 'Users and groups who can write even when Read only is on.'
+    hint: 'Empty means standard permissions.'
   });
-  const fgroup = textInput('force_group', share ? share.force_group : '', {
-    id: 'share-force-group', placeholder: 'staff', list: 'share-group-options', autocomplete: 'off'
+  const owner = suggestField({
+    id: 'share-owner', name: 'owner', label: 'Folder owner',
+    value: share && share.folder ? share.folder.owner : '', placeholder: 'Choose or type',
+    hint: 'Defaults to the only allowed user.', searchPlaceholder: 'Search users…'
   });
-  const owner = textInput('owner', share && share.folder ? share.folder.owner : '', {
-    id: 'share-owner', placeholder: 'deuce', list: 'share-user-options', autocomplete: 'off'
+  const group = suggestField({
+    id: 'share-folder-group', name: 'group', label: 'Folder group',
+    value: share && share.folder ? share.folder.group : '', placeholder: 'Choose or type',
+    hint: "Defaults to the owner's group.", searchPlaceholder: 'Search local groups…'
   });
-  const group = textInput('group', share && share.folder ? share.folder.group : '', {
-    id: 'share-folder-group', placeholder: 'deuce', list: 'share-group-options', autocomplete: 'off'
+  const fgroup = suggestField({
+    id: 'share-force-group', name: 'force_group', label: 'Force group',
+    value: share ? share.force_group : '', placeholder: 'Choose or type',
+    hint: 'Optional.', searchPlaceholder: 'Search local groups…'
   });
   const cmask = modeField({
     id: 'share-create-mask', name: 'create_mask', label: 'Create mask',
-    value: share ? share.create_mask : '', placeholder: '0664',
-    hint: 'Maximum permissions for new files',
-    info: 'Applies to files created through this share. Files added on the server keep their own permissions.'
+    value: share ? share.create_mask : '', placeholder: '0664', hint: 'e.g. 0664'
   });
   const dmask = modeField({
     id: 'share-directory-mask', name: 'directory_mask', label: 'Directory mask',
-    value: share ? share.directory_mask : '', placeholder: '0775',
-    hint: 'Maximum permissions for new folders',
-    info: 'Applies to folders created through this share. Folders added on the server keep their own permissions.'
+    value: share ? share.directory_mask : '', placeholder: '0775', hint: 'e.g. 0775'
   });
   const dirMode = modeField({
     id: 'share-folder-mode', name: 'dir_mode', label: 'Folder mode',
-    value: share && share.folder ? share.folder.mode : '0755', placeholder: '0755',
-    hint: 'Used when the folder is created or applied'
+    value: share && share.folder ? share.folder.mode : '0755', placeholder: '0755', hint: 'e.g. 0755'
   });
 
-  const body = el('div', {},
-    el('div', { class: 'form-grid' },
-      field('Name', name, 'Used in the network path'),
-      field('Path', path, 'Absolute path on this server'),
-      el('div', { class: 'span-2' }, field('Comment', comment)),
-      valid.node,
-      write.node,
-      field('Folder owner', owner, 'Defaults to the only allowed user', 'Unix owner. Applied when a missing folder is created or Apply owner and mode is on.'),
-      field('Folder group', group, 'Optional; pick or type', 'Unix group. Applied with Folder owner.'),
-      dirMode,
-      field('Force group', fgroup, 'Optional; pick or type', 'Every session uses this group for permission checks and new files.'),
-      cmask,
-      dmask,
-      el('div', { class: 'span-2 option-group' },
-        el('div', { class: 'field-head' }, el('span', { class: 'field-label', text: 'Options' })),
-        el('div', { class: 'option-grid' },
-          optionCheckbox('browseable', 'Browseable', 'Show in the network browser', share ? share.browseable : true),
-          optionCheckbox('read_only', 'Read only', 'Blocks writes except for the Write list', share ? share.read_only : false),
-          optionCheckbox('guest_ok', 'Guest access', 'Allow connections without signing in', share ? share.guest_ok : false),
-          editing ? null : optionCheckbox('create_dir', 'Create folder if missing', 'Make the path when saving', false),
-          optionCheckbox('apply_permissions', 'Apply owner and mode', 'Also change the existing folder', false)
-        )
-      ),
-      editing ? el('p', { class: 'panel-note span-2', text: 'Folder: ' + folderText(share.folder) }) : null
-    ),
-    usersList,
-    groupsList,
-    el('p', { class: 'form-error', role: 'alert', hidden: true })
-  );
+  const general = ndlgSection('01', 'General',
+    el('div', { class: 'ndlg-cols2' },
+      field('Name', name, 'Used in the network path.'),
+      field('Comment', comment)
+    ));
+  general.querySelector('.ndlg-section-fields').append(pathField);
+  const access = ndlgSection('02', 'Access',
+    el('div', { class: 'ndlg-cols2' }, valid.node, write.node));
+  const permissions = ndlgSection('03', 'Ownership and permissions',
+    el('div', { class: 'ndlg-cols3' }, owner.node, group.node, fgroup.node, dirMode, cmask, dmask));
+  const options = ndlgSection('04', 'Options',
+    el('div', { class: 'ndlg-chips' },
+      ndlgOptionChip('browseable', 'Browseable', share ? share.browseable : true, 'Show in the network browser.'),
+      ndlgOptionChip('read_only', 'Read only', share ? share.read_only : false, 'Blocks writes except for the Write list.'),
+      ndlgOptionChip('guest_ok', 'Guest access', share ? share.guest_ok : false, 'Allow connections without signing in.'),
+      editing ? null : ndlgOptionChip('create_dir', 'Create folder if missing', false, 'Make the path when saving.'),
+      ndlgOptionChip('apply_permissions', 'Apply owner and mode', false, 'Also change the existing folder.')
+    ));
 
-  openDialog({
+  const subtitle = editing
+    ? [share.name, share.comment].filter(Boolean).join(' · ')
+    : 'Publish a folder on this server.';
+  openNDialog({
+    size: 'wide', kicker: 'Shares',
     title: editing ? 'Edit share' : 'New share',
-    subtitle: editing ? share.path : 'A folder on this server',
-    dialogClass: 'share-dialog',
-    body,
+    subtitle,
+    icon: editing ? 'pencil' : 'folder-plus', tone: 'accent',
+    body: [general, access, permissions, options],
+    busyLabel: 'Saving',
     actions: [
-      btn('Cancel', { onClick: closeModal }),
-      el('button', { class: 'btn btn-primary', type: 'submit', text: editing ? 'Save share' : 'Create share' })
+      btn('Cancel', { quiet: true, onClick: closeModal }),
+      ndlgSubmit(editing ? 'Save changes' : 'Create share', 'primary')
     ],
     onSubmit: async (form) => {
       const fd = new FormData(form);
@@ -2451,45 +3399,50 @@ function openShareForm(share) {
   shareDirectory().then((result) => {
     valid.setDirectory(result);
     write.setDirectory(result);
-    usersList.replaceChildren(...result.users.map((u) => el('option', { value: u.name })));
-    groupsList.replaceChildren(...result.groups.map((g) => el('option', { value: g })));
+    owner.setOptions(result.users.map((u) => u.name));
+    group.setOptions(result.groups);
+    fgroup.setOptions(result.groups);
   });
 }
 
 function confirmDeleteShare(share) {
-  openConfirm('Delete share', 'Delete ' + share.name + '? The folder and its files stay on disk.', 'Delete share', async () => {
-    const res = await api('/api/shares/' + encodeURIComponent(share.name), { method: 'DELETE', json: {} });
-    closeModal();
-    if (res.warnings && res.warnings.length) toast('Deleted. ' + res.warnings[0], true);
-    else toast('Share deleted');
-    renderRoute();
-  }, 'Deleting');
+  openNDialog({
+    size: 'confirm', kicker: 'Shares', title: 'Delete share?',
+    subtitle: share.comment ? share.name + ' · ' + share.comment : share.name,
+    icon: 'trash', tone: 'negative',
+    body: ndlgEffectPanel([
+      ndlgEffect('bad', 'trash', 'Removes', 'the share entry from smb.conf.'),
+      ndlgEffect('good', 'circle-check', 'Keeps', (share.path || 'The folder') + ' and its files on disk.')
+    ]),
+    busyLabel: 'Deleting',
+    actions: [btn('Cancel', { quiet: true, onClick: closeModal }), ndlgSubmit('Delete share', 'danger')],
+    onSubmit: async () => {
+      const res = await api('/api/shares/' + encodeURIComponent(share.name), { method: 'DELETE', json: {} });
+      closeModal();
+      if (res.warnings && res.warnings.length) toast('Deleted. ' + res.warnings[0], true);
+      else toast('Share deleted');
+      renderRoute();
+    }
+  });
 }
 
 function openUserForm() {
-  const name = textInput('name', '', { required: true, maxlength: '32', autocomplete: 'off' });
-  const password = el('input', { type: 'password', name: 'password', required: true, minlength: '8', autocomplete: 'new-password' });
-  const confirm = el('input', { type: 'password', name: 'confirm', required: true, minlength: '8', autocomplete: 'new-password' });
-  const body = el('div', {},
-    el('div', { class: 'form-grid' },
-      el('div', { class: 'span-2' }, field('Username', name, 'Lowercase letters, digits, dash or underscore')),
-      field('Password', password, 'At least 8 characters'),
-      field('Again', confirm),
-      el('div', { class: 'span-2' }, checkbox('create_unix', 'Create the Linux account if missing', true))
-    ),
-    el('p', { class: 'form-error', role: 'alert', hidden: true })
-  );
-  openDialog({
-    title: 'Add user',
-    subtitle: 'A Linux account with Samba access',
-    body,
-    actions: [
-      btn('Cancel', { onClick: closeModal }),
-      el('button', { class: 'btn btn-primary', type: 'submit', text: 'Add user' })
-    ],
+  const name = textInput('name', '', { id: 'add-user-name', required: true, maxlength: '32', autocomplete: 'off' });
+  const password = el('input', { type: 'password', name: 'password', id: 'add-user-password', required: true, minlength: '8', autocomplete: 'new-password' });
+  const confirm = el('input', { type: 'password', name: 'confirm', id: 'add-user-confirm', required: true, minlength: '8', autocomplete: 'new-password' });
+  const body = [
+    field('Username', name, 'Lowercase letters, digits, dash or underscore.'),
+    el('div', { class: 'ndlg-cols2' }, field('Password', password), field('Confirm password', confirm)),
+    el('p', { class: 'ndlg-rule', text: 'At least 8 characters. Both fields must match.' }),
+    ndlgOptionTile('create_unix', 'Create the Linux account if missing', 'Skip this when the Linux user already exists.', true)
+  ];
+  openNDialog({
+    size: 'form', kicker: 'Users', title: 'Add user', subtitle: 'A Linux account with Samba access.',
+    icon: 'user-plus', tone: 'accent', body, busyLabel: 'Adding',
+    actions: [btn('Cancel', { quiet: true, onClick: closeModal }), ndlgSubmit('Add user', 'primary')],
     onSubmit: async (form) => {
       const fd = new FormData(form);
-      if (fd.get('password') !== fd.get('confirm')) throw new Error('Passwords do not match');
+      if (fd.get('password') !== fd.get('confirm')) { confirm.focus(); throw invalidField(confirm, 'Passwords do not match.'); }
       await api('/api/users', {
         method: 'POST',
         json: {
@@ -2506,26 +3459,28 @@ function openUserForm() {
 }
 
 function openPasswordForm(user) {
-  const password = el('input', { type: 'password', name: 'password', required: true, minlength: '8', autocomplete: 'new-password' });
-  const confirm = el('input', { type: 'password', name: 'confirm', required: true, minlength: '8', autocomplete: 'new-password' });
-  const body = el('div', {},
-    el('div', { class: 'form-grid' },
-      field('New password', password, 'At least 8 characters'),
-      field('Again', confirm)
-    ),
-    el('p', { class: 'form-error', role: 'alert', hidden: true })
-  );
-  openDialog({
-    title: 'Change password',
-    subtitle: user.name,
-    body,
-    actions: [
-      btn('Cancel', { onClick: closeModal }),
-      el('button', { class: 'btn btn-primary', type: 'submit', text: 'Change password' })
-    ],
+  const password = el('input', { type: 'password', name: 'password', id: 'change-password', required: true, minlength: '8', autocomplete: 'new-password' });
+  const confirm = el('input', { type: 'password', name: 'confirm', id: 'change-password-confirm', required: true, minlength: '8', autocomplete: 'new-password' });
+  const who = el('div', { class: 'ndlg-who' },
+    el('span', { class: 'ndlg-who-icon' }, icon('users')),
+    el('div', { class: 'ndlg-who-copy' },
+      el('strong', { text: user.name }),
+      el('small', { text: 'Samba sign-in only. The Linux password is unchanged.' })),
+    user.disabled ? tag('Disabled', 'soft') : tag('Active', 'ok'));
+  const body = [
+    who,
+    el('div', { class: 'ndlg-cols2' },
+      field('New password', password),
+      field('Confirm new password', confirm)),
+    el('p', { class: 'ndlg-rule', text: 'At least 8 characters. Both fields must match.' })
+  ];
+  openNDialog({
+    size: 'form', kicker: 'Users', title: 'Change password', subtitle: 'Samba password for ' + user.name,
+    icon: 'key', tone: 'accent', body, busyLabel: 'Changing',
+    actions: [btn('Cancel', { quiet: true, onClick: closeModal }), ndlgSubmit('Change password', 'primary')],
     onSubmit: async (form) => {
       const fd = new FormData(form);
-      if (fd.get('password') !== fd.get('confirm')) throw new Error('Passwords do not match');
+      if (fd.get('password') !== fd.get('confirm')) { confirm.focus(); throw invalidField(confirm, 'Passwords do not match.'); }
       await api('/api/users/' + encodeURIComponent(user.name) + '/password', {
         method: 'POST', json: { password: String(fd.get('password') || '') }
       });
@@ -2547,12 +3502,22 @@ async function toggleUser(user) {
 }
 
 function confirmDeleteUser(user) {
-  openConfirm('Remove user', 'Remove Samba access for ' + user.name + '? The Linux account stays.', 'Remove access', async () => {
-    await api('/api/users/' + encodeURIComponent(user.name), { method: 'DELETE', json: {} });
-    closeModal();
-    toast('Samba access removed');
-    renderRoute();
-  }, 'Removing');
+  openNDialog({
+    size: 'confirm', kicker: 'Users', title: 'Remove Samba access?', subtitle: user.name,
+    icon: 'users', tone: 'negative',
+    body: ndlgEffectPanel([
+      ndlgEffect('bad', 'users', 'Samba access', 'is removed for ' + user.name + '.'),
+      ndlgEffect('good', 'circle-check', 'The Linux account', 'and its files stay.')
+    ]),
+    busyLabel: 'Removing',
+    actions: [btn('Cancel', { quiet: true, onClick: closeModal }), ndlgSubmit('Remove access', 'danger')],
+    onSubmit: async () => {
+      await api('/api/users/' + encodeURIComponent(user.name), { method: 'DELETE', json: {} });
+      closeModal();
+      toast('Samba access removed');
+      renderRoute();
+    }
+  });
 }
 
 /* Service and config */
@@ -2573,22 +3538,45 @@ async function setBoot(enabled) {
 }
 
 function confirmRestart() {
-  openConfirm('Restart Samba', 'Restart smbd and nmbd? Open connections will drop.', 'Restart Samba', async () => {
-    await api('/api/service/restart', { method: 'POST', json: {} });
-    closeModal();
-    toast('Samba restarted');
-    renderRoute();
-  }, 'Restarting');
+  openNDialog({
+    size: 'confirm', kicker: 'Service', title: 'Restart Samba?', subtitle: 'smbd and nmbd',
+    icon: 'power', tone: 'warning',
+    body: ndlgEffectPanel([
+      ndlgEffect('bad', 'power', 'Open SMB connections', 'drop while Samba restarts.'),
+      ndlgEffect('good', 'circle-check', 'Clients', 'can reconnect when Samba is back.'),
+      ndlgEffect('good', 'check', 'The saved configuration', 'is left untouched.')
+    ]),
+    busyLabel: 'Restarting',
+    actions: [btn('Cancel', { quiet: true, onClick: closeModal }), ndlgSubmit('Restart Samba', 'primary', 'power')],
+    onSubmit: async () => {
+      await api('/api/service/restart', { method: 'POST', json: {} });
+      closeModal();
+      toast('Samba restarted');
+      renderRoute();
+    }
+  });
 }
 
 function restoreBackup(b) {
-  openConfirm('Restore config', 'Restore ' + b.name + '? The current file is backed up first.', 'Restore', async () => {
-    const res = await api('/api/backups/' + encodeURIComponent(b.name) + '/restore', { method: 'POST', json: {} });
-    closeModal();
-    if (res.warnings && res.warnings.length) toast('Restored. ' + res.warnings[0], true);
-    else toast('Config restored');
-    renderRoute();
-  }, 'Restoring');
+  const body = [
+    el('div', { class: 'ndlg-backupbox' }, icon('archive'),
+      el('div', { class: 'ndlg-backupbox-copy' },
+        el('span', { text: 'Selected backup' }), el('b', { text: b.name }))),
+    el('p', { class: 'ndlg-text' }, 'The current ', el('strong', { text: 'smb.conf' }),
+      ' is backed up first. The selected file is validated with testparm before it replaces the live config.')
+  ];
+  openNDialog({
+    size: 'restore', kicker: 'Configuration', title: 'Restore this backup?', subtitle: 'Samba configuration',
+    icon: 'refresh', tone: 'accent', body, busyLabel: 'Restoring',
+    actions: [btn('Cancel', { quiet: true, onClick: closeModal }), ndlgSubmit('Restore config', 'primary', 'refresh')],
+    onSubmit: async () => {
+      const res = await api('/api/backups/' + encodeURIComponent(b.name) + '/restore', { method: 'POST', json: {} });
+      closeModal();
+      if (res.warnings && res.warnings.length) toast('Restored. ' + res.warnings[0], true);
+      else toast('Config restored');
+      renderRoute();
+    }
+  });
 }
 
 function fmtBytes(n) {
@@ -2643,11 +3631,40 @@ function fmtUptime(seconds) {
 async function testConfig() {
   try {
     const r = await api('/api/config/test', { method: 'POST', json: {} });
-    const body = el('div', {},
-      el('p', { class: 'panel-note', text: r.valid ? 'testparm accepted the current file.' : 'Fix the warnings before saving.' }),
-      r.warnings && r.warnings.length ? warningList(r.warnings) : null
-    );
-    openInfo(r.valid ? 'Config valid' : 'Config invalid', r.valid ? 'No blocking errors' : 'testparm found problems', body);
+    const warnings = r.warnings || [];
+    if (r.valid) {
+      const body = [
+        el('div', { class: 'ndlg-notice' },
+          el('span', { class: 'ndlg-notice-icon' }, icon('circle-check')),
+          el('div', { class: 'ndlg-notice-copy' },
+            el('strong', { text: 'No blocking errors' }),
+            el('p', { text: 'Samba can save or reload the current configuration.' }))),
+        el('p', { class: 'ndlg-text', text: 'The check ran against the live config file.' })
+      ];
+      openNDialog({
+        size: 'result', kicker: 'Settings', title: 'Config valid', subtitle: 'testparm accepted the current file.',
+        icon: 'shield', tone: 'positive', body,
+        actions: [btn('Close', { quiet: true, onClick: closeModal })]
+      });
+      return;
+    }
+    const body = [
+      el('div', { class: 'ndlg-notice negative' },
+        el('span', { class: 'ndlg-notice-icon' }, icon('alert')),
+        el('div', { class: 'ndlg-notice-copy' },
+          el('strong', { text: 'Samba will not accept this file yet' }),
+          el('p', { text: 'Fix the warnings below, then save or test again.' }))),
+      warnings.length
+        ? el('div', { class: 'ndlg-warn-list' }, warnings.map((warning) =>
+            el('div', { class: 'ndlg-warn-item' }, icon('alert'), el('span', { text: warning }))))
+        : el('p', { class: 'ndlg-text', text: 'testparm did not return a warning message. Check the Samba log for details.' })
+    ];
+    openNDialog({
+      size: 'result', kicker: 'Settings', title: 'Config invalid',
+      subtitle: warnings.length ? 'testparm found ' + plural(warnings.length, 'problem') + '.' : 'testparm found problems.',
+      icon: 'alert', tone: 'negative', body,
+      actions: [btn('Close', { quiet: true, onClick: closeModal })]
+    });
   } catch (e) { toast(e.message, true); }
 }
 
@@ -2727,9 +3744,10 @@ $('#login-form').addEventListener('submit', async (e) => {
   button.disabled = true;
   button.textContent = 'Signing in';
   try {
-    await api('/api/login', { method: 'POST', json: { password: $('#password').value } });
-    $('#password').value = '';
-    showApp();
+      await api('/api/login', { method: 'POST', json: { password: $('#password').value } });
+      $('#password').value = '';
+      state.session = Object.assign({}, state.session, { authenticated: true });
+      showApp();
     await boot();
     loadUpdate();
   } catch (ex) {
