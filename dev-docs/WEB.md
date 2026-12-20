@@ -34,6 +34,12 @@ Code: `internal/web/`, `internal/update/`.
 | `GET` | `/api/activity` | sessions, open files, locks, notice? |
 | `GET` | `/api/resources` | cached host CPU, memory, load, uptime, thermal sensors, and all readable processes; `?summary=1` omits the process list; auth-guarded (see RESOURCES.md) |
 | `GET` | `/api/disk` | fresh filesystem total/used/free and share folder sizes, grouped by filesystem; no cache (see STORAGE.md) |
+| `GET` | `/api/fs/disks` | mounted filesystems from `/proc/self/mountinfo` plus statfs; no-store (see FILE-MANAGER.md) |
+| `GET` | `/api/fs/list?path=` | immediate child directories of that path only; no-store |
+| `POST` | `/api/fs/mkdir` | `{path, name}` → created folder path |
+| `GET` | `/api/backup-jobs/current` | current or last share backup job, or `{job:null}`; no-store |
+| `POST` | `/api/shares/{name}/backup` | `{destination}` → 202 `{job}`; 409 while another backup runs |
+| `POST` | `/api/backup-jobs/current/cancel` | cancel the active share backup |
 | `POST` | `/api/service/reload` | reload Samba config |
 | `POST` | `/api/service/restart` | restart smbd and nmbd |
 | `POST` | `/api/service/enable` | enable at boot |

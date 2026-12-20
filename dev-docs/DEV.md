@@ -42,6 +42,7 @@ No third-party modules: everything, including Linux statfs, uses the standard li
 | [SAMBA.md](SAMBA.md) | Samba commands, config editing, folders, service, backups, users, activity |
 | [RESOURCES.md](RESOURCES.md) | How /proc and /sys are read for CPU, memory, load, processes, temperatures |
 | [STORAGE.md](STORAGE.md) | On-demand /api/disk: statfs, per-share folder sizes, grouping and donut data |
+| [FILE-MANAGER.md](FILE-MANAGER.md) | Lazy folder picker, mount listing, new folders, share backup jobs and progress UI |
 | [WEB.md](WEB.md) | Auth, security, API table, updates |
 | [UI.md](UI.md) | Embedded UI, layout, views, demo mode |
 
