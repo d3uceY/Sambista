@@ -5,6 +5,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log"
 	"net/http"
@@ -61,6 +62,12 @@ func NewServer(mgr samba.Manager, auth *Auth, demo bool) http.Handler {
 	mux.HandleFunc("GET /api/activity", s.guard(s.handleActivity))
 	mux.HandleFunc("GET /api/resources", s.guard(s.handleResources))
 	mux.HandleFunc("GET /api/disk", s.guard(s.handleDisk))
+	mux.HandleFunc("GET /api/fs/disks", s.guard(s.handleMountedDisks))
+	mux.HandleFunc("GET /api/fs/list", s.guard(s.handleBrowse))
+	mux.HandleFunc("POST /api/fs/mkdir", s.guard(s.handleMakeDirectory))
+	mux.HandleFunc("GET /api/backup-jobs/current", s.guard(s.handleBackupStatus))
+	mux.HandleFunc("POST /api/shares/{name}/backup", s.guard(s.handleStartBackup))
+	mux.HandleFunc("POST /api/backup-jobs/current/cancel", s.guard(s.handleCancelBackup))
 	mux.HandleFunc("POST /api/service/reload", s.guard(s.handleReload))
 	mux.HandleFunc("POST /api/service/restart", s.guard(s.handleRestart))
 	mux.HandleFunc("POST /api/service/enable", s.guard(s.handleBoot(true)))
@@ -311,6 +318,82 @@ func (s *Server) handleDisk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) handleMountedDisks(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	v, err := s.mgr.MountedDisks(r.Context())
+	if err != nil {
+		fail(w, http.StatusInternalServerError, sanitizeError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	v, err := s.mgr.Browse(r.Context(), r.URL.Query().Get("path"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, sanitizeError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) handleMakeDirectory(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		fail(w, http.StatusBadRequest, "Invalid request")
+		return
+	}
+	v, err := s.mgr.MakeDirectory(r.Context(), body.Path, body.Name)
+	if err != nil {
+		fail(w, http.StatusBadRequest, sanitizeError(err))
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "path": v})
+}
+
+func (s *Server) handleBackupStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	v, err := s.mgr.BackupStatus(r.Context())
+	if err != nil {
+		fail(w, http.StatusInternalServerError, sanitizeError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) handleStartBackup(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Destination string `json:"destination"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil || strings.TrimSpace(body.Destination) == "" {
+		fail(w, http.StatusBadRequest, "Choose a backup folder")
+		return
+	}
+	job, err := s.mgr.StartBackup(r.Context(), r.PathValue("name"), body.Destination)
+	if err != nil {
+		if errors.Is(err, samba.ErrBackupRunning) {
+			fail(w, http.StatusConflict, sanitizeError(err))
+			return
+		}
+		fail(w, http.StatusBadRequest, sanitizeError(err))
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
+}
+
+func (s *Server) handleCancelBackup(w http.ResponseWriter, r *http.Request) {
+	if err := s.mgr.CancelBackup(r.Context()); err != nil {
+		fail(w, http.StatusConflict, sanitizeError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
