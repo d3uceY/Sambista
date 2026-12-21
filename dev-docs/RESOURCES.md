@@ -7,14 +7,14 @@ Code: `internal/samba/resources.go`, `internal/samba/temperatures.go`, `internal
 ## Flow
 
 ```
-GET /api/resources            → full resourceCache   → System.Resources          (Monitor: 10 s)
-GET /api/resources?summary=1  → summary resourceCache → System.ResourcesSummary  (Overview: 5 s)
+GET /api/resources            → full resourceCache   → System.Resources          (Monitor: 4 s)
+GET /api/resources?summary=1  → summary resourceCache → System.ResourcesSummary  (Overview: 4 s)
                                       │
                                       ▼
                     resourceSampler.sample(ctx, "/proc", "/sys", host)
                          ├─ readProcSnapshot  (full, or host-only for summary)
                          ├─ readCPUCores      (cached after the first sample)
-                         ├─ readTemperatures  (cached for 30 seconds)
+                         ├─ readTemperatures  (cached for 15 seconds)
                          └─ diff against the previous snapshot → percentages
 ```
 
@@ -31,7 +31,7 @@ There are two caches and two samplers with separate CPU baselines. The full samp
 | `/proc/<pid>/stat` | `parseProcStatBytes` | Process name, utime + stime ticks, start time |
 | `/proc/<pid>/statm` | `parseProcStatmPages` | RSS pages |
 | `/sys/devices/system/cpu/**` | `readCPUCores` | Physical cores (sampled once per sampler) |
-| `/sys/class/hwmon/**`, `/sys/class/thermal/**` | `readTemperatures` | Sensors (sampled at most every 30 seconds) |
+| `/sys/class/hwmon/**`, `/sys/class/thermal/**` | `readTemperatures` | Sensors (sampled at most every 15 seconds) |
 
 The top-level files and sysfs entries use `os.ReadFile`. The full scan lists `/proc` with `File.Readdirnames(-1)` (no sorting or `DirEntry` objects) and reads two per-PID files: `stat` for the name, ticks and start time, and `statm` for RSS pages. Both are parsed directly from bytes; `/proc/<pid>/comm` is not read. A missing or unreadable top-level host file returns an error; a missing per-process or sysfs file is skipped.
 
@@ -101,18 +101,18 @@ Values are millidegrees Celsius; `readMilliCelsius` divides by 1000 and rounds t
 2. **Thermal zones**: `/sys/class/thermal/thermal_zone*/temp`, named by `type`. The zone's `type` is read and checked **before** its `temp`: ACPI temperature reads are slow, and a duplicate zone is never read. A zone is skipped when its normalised type matches an hwmon device that produced readings, or when it is a CPU package zone (`x86_pkg_temp`, `k10temp`, `zenpower`, `cpu-thermal`, ...) and a CPU hwmon driver (`coretemp`, `k10temp`, ...) is present.
 3. Results are sorted hottest first, then by device and name.
 
-Each sampler caches its readings for 30 seconds (`resourceTemperatureInterval`). `normalizeSensorKey` lowercases and strips non-alphanumerics so `x86_pkg_temp` and `x86pkgtemp` compare equal. VMs and containers with no sensors return an empty list.
+Each sampler caches its readings for 15 seconds (`resourceTemperatureInterval`). `normalizeSensorKey` lowercases and strips non-alphanumerics so `x86_pkg_temp` and `x86pkgtemp` compare equal. VMs and containers with no sensors return an empty list.
 
 ## Caching and API
 
 `internal/web/monitor.go` owns the two `resourceCache` instances. Each takes one initial sample at startup, then samples only while a browser is polling:
 
 - An auth-guarded request calls `touch()`, recording the request time and starting the loop if it is stopped.
-- The loop samples immediately, takes a second sample 300 ms later (the wake-up baseline), then samples every 5 seconds for Overview and every 10 seconds for Monitor.
-- Before each scheduled sample it checks the last request time. If no request arrived for 10 seconds (Overview) or 20 seconds (Monitor) it clears `running` and exits, so a server with no open page does no `/proc` or `/sys` reads.
+- The loop samples immediately, takes a second sample 300 ms later (the wake-up baseline), then samples every 4 seconds for both caches (`resourceRefreshInterval` / `monitorRefreshInterval`).
+- Before each scheduled sample it checks the last request time. If no request arrived for 8 seconds (`resourceIdleTimeout` / `monitorIdleTimeout`) it clears `running` and exits, so a server with no open page does no `/proc` or `/sys` reads.
 - Requests return the latest cached view and never read `/proc` or wait for a scan. If a read fails the previous sample stays; if none ever succeeded, the first view carries a notice.
 
-`GET /api/resources` uses the full cache (10-second sample interval). `?summary=1` uses the separate host-only cache (5-second sample interval) and returns `processes: null` plus the directory-based `process_count` for Overview's Host load strip. The endpoint is auth-guarded and sends `Cache-Control: no-store`. The frontend polls Overview every 5 seconds and Monitor every 10 seconds, only while the route is visible and the document is not hidden. Hidden or navigated-away pages stop polling, and the server then stops sampling after its idle timeout.
+`GET /api/resources` uses the full cache (4-second sample interval, Monitor). `?summary=1` uses the separate host-only cache (also 4-second sample interval, Overview) and returns `processes: null` plus the directory-based `process_count` for Overview's Host load strip. The endpoint is auth-guarded and sends `Cache-Control: no-store`. The frontend polls Overview (`RESOURCE_POLL_MS`) and Monitor (`MONITOR_POLL_MS`) every 4 seconds, only while the route is visible and the document is not hidden. Hidden or navigated-away pages stop polling, and the server then stops sampling after its 8-second idle timeout.
 
 The Linux descriptor caches are state on the full sampler; they hold one `/proc/<pid>/stat` and one `/proc/<pid>/statm` descriptor per process (up to 384 of each) while the service runs even when sampling is idle. Closed processes are dropped on the next complete scan.
 
@@ -130,6 +130,6 @@ Benchmarks on Linux Mint 22.3 / Intel i5-3437U, 278 processes, `go1.27.5`:
 | `BenchmarkResourcesFull` | ~3.2 ms/op | ~3.3 ms/op |
 | `readTemperatures` (one 15 s refresh) | ~30 ms | ~9 ms |
 
-The full benchmark includes the descriptor-cached `stat` + `statm` reads for every PID and reuses the temperature cache; in steady state the ~30 ms ACPI temperature read adds only the amortized 30-second cost. Before this pass, the full sampler opened, read and closed `comm` + `stat` + `statm` for every PID and took ~15.6 ms per full sample; the original background sampler also took ~60 ms of wall time in `readTemperatures` every 3-second tick (it read duplicate thermal zones before discarding them).
+The full benchmark includes the descriptor-cached `stat` + `statm` reads for every PID and reuses the temperature cache; in steady state the ~30 ms ACPI temperature read adds only the amortized 15-second cost. Before this pass, the full sampler opened, read and closed `comm` + `stat` + `statm` for every PID and took ~15.6 ms per full sample; the original background sampler also took ~60 ms of wall time in `readTemperatures` every 3-second tick (it read duplicate thermal zones before discarding them).
 
-For a hard check, `scripts/bench-cpu.sh /path/to/sambista` starts a throwaway loopback instance, polls `/api/resources` like the Monitor page every 10 seconds for 30 seconds, and exits non-zero if the process exceeds the default **0.070% of all cores** budget. On the target host the final build measured **0.050% of all 4 cores** (6 CPU ticks over 30 seconds) on the throwaway loopback benchmark: PASS. The deployed service, with Monitor descriptors active, measured **0.058% of all cores** over a steady 30-second window. Overview's 5-second summary polling stayed lower still (roughly 0.03–0.05% of all cores in test windows). The earlier fixes measured 0.70% of all cores before any optimization, then 0.191% with only demand gating and the summary path, before the process-scan and cadence work.
+For a hard check, `scripts/bench-cpu.sh /path/to/sambista` starts a throwaway loopback instance, polls `/api/resources` every 10 seconds (the script default; `SAMBISTA_BENCH_POLL_MS` overrides it) for 30 seconds, and exits non-zero if the process exceeds the default **0.070% of all cores** budget. On the target host the final build measured **0.050% of all 4 cores** (6 CPU ticks over 30 seconds) on the throwaway loopback benchmark: PASS. The deployed service, with Monitor descriptors active, measured **0.058% of all cores** over a steady 30-second window. Overview's 4-second summary polling stayed lower still (roughly 0.03–0.05% of all cores in test windows). The earlier fixes measured 0.70% of all cores before any optimization, then 0.191% with only demand gating and the summary path, before the process-scan and cadence work.
